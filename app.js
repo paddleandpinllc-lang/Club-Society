@@ -483,7 +483,7 @@ function normalizeState(data) {
     gender: profile.gender || "",
     username: profile.username || "",
     useUsername: profile.useUsername === true,
-    interests: Array.isArray(profile.interests) ? profile.interests : [],
+    interests: normalizeMemberInterests(profile.interests, profile.preferredSport || "both"),
     searchRadius: ["10", "25", "50", "100", "250"].includes(String(profile.searchRadius)) ? String(profile.searchRadius) : "25",
   }));
   data.memberDirectory = (data.memberDirectory || []).filter((profile) => profile && typeof profile === "object");
@@ -2104,6 +2104,24 @@ function defaultMemberInterests(sport = "both") {
   return interests;
 }
 
+function normalizeMemberInterests(values, sport = "both") {
+  const allowed = new Set(["Pickleball", "Golf", "Social Meetups", "Tournaments", "Lessons & Clinics", "Charity Events"]);
+  const normalized = [];
+  const add = (value) => { if (allowed.has(value) && !normalized.includes(value)) normalized.push(value); };
+  (Array.isArray(values) ? values : []).forEach((value) => {
+    const interest = String(value || "").trim();
+    if (allowed.has(interest)) add(interest);
+    else if (/golf/i.test(interest)) add("Golf");
+    else if (/pickleball/i.test(interest)) add("Pickleball");
+    else if (/round robin|tournament/i.test(interest)) { add("Social Meetups"); add("Tournaments"); }
+    else if (/social/i.test(interest)) add("Social Meetups");
+    else if (/lesson|clinic/i.test(interest)) add("Lessons & Clinics");
+    else if (/charity/i.test(interest)) add("Charity Events");
+    else if (/local game/i.test(interest)) defaultMemberInterests(sport).filter((item) => item === "Pickleball" || item === "Golf").forEach(add);
+  });
+  return normalized.length ? normalized : defaultMemberInterests(sport);
+}
+
 function memberSportLabel(sport) {
   if (sport === "pickleball") return "Pickleball";
   if (sport === "golf") return "Golf";
@@ -2117,7 +2135,7 @@ function renderMemberPreferenceSummary(profile = currentSocietyProfile()) {
   els.memberPreferenceSummary.innerHTML = `
     <div><span>Your preferences</span><strong>${escapeHtml(memberSportLabel(profile?.preferredSport || "both"))} within ${escapeHtml(normalizeMemberRadius(profile?.searchRadius))} miles of ${escapeHtml(profile?.zip || "your home ZIP")}</strong></div>
     <div class="member-preference-chips">${interests.map((interest) => `<span>${escapeHtml(interest)}</span>`).join("")}</div>
-    <small>Other members see you as ${escapeHtml(publicName)}. Update these settings from your player profile.</small>
+    <small>Other members see you as ${escapeHtml(publicName)} — update these settings from your player profile.</small>
   `;
 }
 
