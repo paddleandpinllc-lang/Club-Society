@@ -1,8 +1,12 @@
+import { createHash } from "node:crypto";
 import { copyFile, mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import mappedCourts from "./lib/pickleball-courts-osm.mjs";
 
 const outputDir = "dist";
 const buildVersion = process.env.CF_PAGES_COMMIT_SHA?.slice(0, 12) || `build-${Date.now()}`;
+const appContents = (await readFile("app.js", "utf8")).replaceAll("local-dev", buildVersion);
+const appHash = createHash("sha256").update(appContents).digest("hex").slice(0, 12);
+const appFilename = `app.${appHash}.js`;
 const staticFiles = [
   "index.html",
   "styles.css",
@@ -32,12 +36,16 @@ await mkdir(outputDir, { recursive: true });
 for (const file of staticFiles) {
   if (versionedTextFiles.has(file)) {
     const contents = await readFile(file, "utf8");
-    await writeFile(`${outputDir}/${file}`, contents.replaceAll("local-dev", buildVersion));
+    let compiled = contents.replaceAll("local-dev", buildVersion);
+    if (file === "index.html") compiled = compiled.replace('src="app.js?v=', `src="${appFilename}?v=`);
+    if (file === "sw.js") compiled = compiled.replace('versioned("./app.js")', `versioned("./${appFilename}")`);
+    await writeFile(`${outputDir}/${file}`, compiled);
   } else {
     await copyFile(file, `${outputDir}/${file}`);
   }
 }
 
+await writeFile(`${outputDir}/${appFilename}`, appContents);
 await writeFile(`${outputDir}/pickleball-courts-osm.json`, JSON.stringify(mappedCourts));
 await copyFile("lib/pickleball-courts-notice.md", `${outputDir}/pickleball-courts-data.md`);
 
