@@ -433,7 +433,6 @@ function loadState() {
     courtResults: [],
     courtResultsKey: "",
     courtResultsUntil: 0,
-    courtMapSearchAvailable: true,
     courtFallbackUrl: "",
     golfCourseDistance: "25",
     golfCourseCoordinates: null,
@@ -2939,7 +2938,7 @@ async function renderCourtDirectory() {
     els.courtDirectoryList.innerHTML = `<article class="society-list-card"><strong>Add a ZIP code</strong><p>Enter any five-digit U.S. ZIP to search for nearby pickleball courts.</p></article>`;
     return;
   }
-  const resultKey = `${zip}:${maxMiles}`;
+  const resultKey = `${APP_VERSION}:${zip}:${maxMiles}`;
   if (state.courtResultsKey !== resultKey || Date.now() >= state.courtResultsUntil) {
     state.courtResultsKey = "";
     els.courtDirectoryList.innerHTML = `<div class="empty">Finding pickleball courts within ${maxMiles} miles of ${escapeHtml(zip)}...</div>`;
@@ -2950,9 +2949,8 @@ async function renderCourtDirectory() {
       if (!response.ok || !result.ok) throw new Error(result.error || "Court search is unavailable.");
       state.courtResults = Array.isArray(result.courts) ? result.courts : [];
       state.courtFallbackUrl = result.fallbackUrl || "";
-      state.courtMapSearchAvailable = result.mapSearchAvailable !== false;
       state.courtResultsKey = resultKey;
-      state.courtResultsUntil = Date.now() + (state.courtResults.length && state.courtMapSearchAvailable ? COURT_SEARCH_CACHE_MS : 0);
+      state.courtResultsUntil = Date.now() + COURT_SEARCH_CACHE_MS;
       saveState();
     } catch (error) {
       if (request !== courtSearchRequest) return;
@@ -2990,7 +2988,7 @@ function renderCourtResults() {
         ${court.website ? `<a href="${escapeHtml(court.website)}" target="_blank" rel="noopener">Website</a>` : ""}
       </div>
     </article>
-  `).join("") || `<article class="society-list-card"><strong>${state.courtResults.length ? "No courts match these filters" : state.courtMapSearchAvailable ? "No courts found in this radius" : "Live court search is temporarily unavailable"}</strong><p>Try another filter or distance, or open the live map search.</p>${state.courtFallbackUrl ? `<a class="course-map-link" href="${escapeHtml(state.courtFallbackUrl)}" target="_blank" rel="noopener">Search courts in Maps</a>` : ""}</article>`;
+  `).join("") || `<article class="society-list-card"><strong>${state.courtResults.length ? "No courts match these filters" : "No listed courts in this radius"}</strong><p>Try another filter or distance, or search in Maps.</p>${state.courtFallbackUrl ? `<a class="course-map-link" href="${escapeHtml(state.courtFallbackUrl)}" target="_blank" rel="noopener">Search courts in Maps</a>` : ""}</article>`;
 }
 
 function searchCourtsByZip(event) {

@@ -37,4 +37,7 @@ for (const file of staticFiles) {
   }
 }
 
+await copyFile("lib/pickleball-courts-osm.json", `${outputDir}/pickleball-courts-osm.json`);
+await copyFile("lib/pickleball-courts-notice.md", `${outputDir}/pickleball-courts-data.md`);
+
 console.log(`Club Society build version: ${buildVersion}`);
