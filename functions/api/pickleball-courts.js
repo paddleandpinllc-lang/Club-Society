@@ -1,5 +1,6 @@
 import nationalDirectory from "../../lib/pickleball-courts-us.mjs";
 import mappedDirectory from "../../lib/pickleball-courts-osm.mjs";
+import { distanceMiles, lookupUsZip, selectNearbyVenues, venueKey } from "../../lib/venue-search.mjs";
 
 const ATHENS_PICKLEBALL = "https://athensareapickleball.com/where-we-play/";
 const ACC_PICKLEBALL = "https://www.accgov.com/2443/Adult-Sports";
@@ -162,26 +163,14 @@ export async function onRequestGet({ request }) {
   const url = new URL(request.url);
   const zip = String(url.searchParams.get("zip") || "").trim();
   const miles = Math.min(250, Math.max(5, Number(url.searchParams.get("miles")) || 25));
-  if (!/^\d{5}$/.test(zip)) return Response.json({ ok: false, error: "Enter a valid five-digit U.S. ZIP code." }, { status: 400 });
-
   try {
-    const zipResponse = await fetch(`https://api.zippopotam.us/us/${encodeURIComponent(zip)}`, {
-      headers: { "User-Agent": "ClubSociety/1.0 (clubsociety.app)" },
-      cf: { cacheEverything: true, cacheTtl: 86400 },
-      signal: AbortSignal.timeout(6500),
-    });
-    if (zipResponse.status === 404) return Response.json({ ok: false, error: "We could not locate that U.S. ZIP code." }, { status: 404 });
-    if (!zipResponse.ok) throw new Error("ZIP lookup unavailable");
-    const zipData = await zipResponse.json();
-    const place = zipData?.places?.[0];
-    const lat = Number(place?.latitude);
-    const lon = Number(place?.longitude);
-    if (!Number.isFinite(lat) || !Number.isFinite(lon)) return Response.json({ ok: false, error: "That ZIP code did not return a usable location." }, { status: 404 });
-
+    const origin = await lookupUsZip(zip);
+    if (origin.error) return Response.json({ ok: false, error: origin.error }, { status: origin.status });
     const fallbackUrl = `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(`pickleball courts near ${zip}`)}`;
-    const courts = courtsWithinRadius(lat, lon, miles);
+    const courts = selectNearbyVenues(COURTS, origin, miles, sameVenue)
+      .map((court) => ({ ...court, access: court.access || "Check venue access" }));
 
-    return Response.json({ ok: true, zip, miles, locationLabel: `${place["place name"]}, ${place["state abbreviation"]} ${zip}`, courts, fallbackUrl }, {
+    return Response.json({ ok: true, zip, miles, locationLabel: origin.locationLabel, courts, fallbackUrl }, {
       headers: { "Cache-Control": "public, max-age=900" },
     });
   } catch (error) {
@@ -190,45 +179,7 @@ export async function onRequestGet({ request }) {
   }
 }
 
-function courtsWithinRadius(lat, lon, radius) {
-  const matches = [];
-  // Prefer locally verified venue details when the catalog lists the same court.
-  for (const court of COURTS) {
-    const miles = haversine(lat, lon, court.lat, court.lon);
-    if (!(miles <= radius) || matches.some((match) => sameVenue(match, court))) continue;
-    matches.push({ ...court, miles });
-  }
-  return matches
-    .sort((left, right) => left.miles - right.miles)
-    .slice(0, 80)
-    .map((court) => ({
-      ...court,
-      miles: Number(court.miles.toFixed(1)),
-      access: court.access || "Check venue access",
-      phone: (court.phone || "").replace(/[^+\d(). -]/g, ""),
-      website: safeUrl(court.website),
-    }));
-}
-
 function sameVenue(a, b) {
-  if (haversine(a.lat, a.lon, b.lat, b.lon) > 0.25) return false;
-  const key = (value) => value.toLowerCase().replace(/[^a-z0-9]/g, "");
-  return key(a.name) === key(b.name) || key(a.address) === key(b.address);
-}
-
-function safeUrl(value) {
-  try {
-    const url = new URL(String(value || ""));
-    return ["http:", "https:"].includes(url.protocol) ? url.toString() : "";
-  } catch {
-    return "";
-  }
-}
-
-function haversine(aLat, aLon, bLat, bLon) {
-  const radians = (value) => value * Math.PI / 180;
-  const dLat = radians(bLat - aLat);
-  const dLon = radians(bLon - aLon);
-  const value = Math.sin(dLat / 2) ** 2 + Math.cos(radians(aLat)) * Math.cos(radians(bLat)) * Math.sin(dLon / 2) ** 2;
-  return 3958.8 * 2 * Math.atan2(Math.sqrt(value), Math.sqrt(1 - value));
+  return distanceMiles(a, b) <= 0.25
+    && (venueKey(a.name) === venueKey(b.name) || venueKey(a.address) === venueKey(b.address));
 }

@@ -1,11 +1,10 @@
-﻿const STORAGE_KEY = "paddlePinClub.v1";
+const STORAGE_KEY = "paddlePinClub.v1";
 const CLOUD_CONFIG_KEY = "clubSociety.cloudConfig.v1";
 const INTEGRATION_CONFIG_KEY = "clubSociety.integrationConfig.v1";
 const PADDLE_PINT_SYNC_CONFIG_KEY = "clubSociety.paddlePintSync.v1";
 const PADDLE_PINT_ENDPOINT_URL = "https://clubsociety.app/api/paddle-pint";
 const APP_VERSION = document.querySelector('meta[name="app-version"]')?.content || "local-dev";
-const COURT_SEARCH_CACHE_MS = 15 * 60 * 1000;
-let courtSearchRequest = 0;
+const PLACE_SEARCH_CACHE_MS = 15 * 60 * 1000;
 const STORAGE_SCHEMA_VERSION = 3;
 const currentHost = window.location.hostname.toLowerCase();
 const MEMBER_APP_HOSTS = new Set(["clubsociety.app", "www.clubsociety.app", "club-society.pages.dev"]);
@@ -139,11 +138,6 @@ const els = {
   quickGameList: document.querySelector("#quickGameList"),
   memberEventForm: document.querySelector("#memberEventForm"),
   memberPostType: document.querySelector("#memberPostType"),
-  courtSearch: document.querySelector("#courtSearch"),
-  courtZip: document.querySelector("#courtZip"),
-  courtZipSearchForm: document.querySelector("#courtZipSearchForm"),
-  courtDistance: document.querySelector("#courtDistance"),
-  courtDirectoryList: document.querySelector("#courtDirectoryList"),
   pickleDateProfileForm: document.querySelector("#pickleDateProfileForm"),
   pickleDateResults: document.querySelector("#pickleDateResults"),
   pickleDateSearch: document.querySelector("#pickleDateSearch"),
@@ -166,12 +160,6 @@ const els = {
   golfMatchDeck: document.querySelector("#golfMatchDeck"),
   golfPassBtn: document.querySelector("#golfPassBtn"),
   golfMessageMatchBtn: document.querySelector("#golfMessageMatchBtn"),
-  golfCourseDistance: document.querySelector("#golfCourseDistance"),
-  golfCourseList: document.querySelector("#golfCourseList"),
-  golfCourseLocation: document.querySelector("#golfCourseLocation"),
-  useCurrentGolfLocation: document.querySelector("#useCurrentGolfLocation"),
-  golfZipSearchForm: document.querySelector("#golfZipSearchForm"),
-  golfCourseZip: document.querySelector("#golfCourseZip"),
   placeMapModal: document.querySelector("#placeMapModal"),
   placeMapFrame: document.querySelector("#placeMapFrame"),
   placeMapTitle: document.querySelector("#placeMapTitle"),
@@ -279,9 +267,25 @@ els.clubGroupForm.addEventListener("submit", saveClubGroup);
 els.quickGameForm.addEventListener("submit", saveQuickGame);
 els.memberEventForm?.addEventListener("submit", saveMemberEvent);
 els.memberDiscoveryForm?.addEventListener("submit", searchMemberDiscovery);
-els.courtSearch.addEventListener("input", renderCourtResults);
-els.courtDistance?.addEventListener("change", renderCourtDirectory);
-els.courtZipSearchForm?.addEventListener("submit", searchCourtsByZip);
+const placeDirectories = new Map();
+document.querySelectorAll("[data-place-directory]").forEach((panel) => {
+  const golf = panel.dataset.placeDirectory === "golf";
+  const form = panel.querySelector("[data-place-zip-form]");
+  const directory = {
+    panel, golf, zipInput: form.elements.zip, request: 0,
+    key: golf ? "golfCourse" : "court",
+    endpoint: golf ? "golf-courses" : "pickleball-courts",
+    collection: golf ? "courses" : "courts",
+    label: golf ? "Golf course" : "Pickleball court",
+    distance: panel.querySelector("[data-place-distance]"),
+    query: panel.querySelector("[data-place-query]"),
+    results: panel.querySelector("[data-place-results]"),
+  };
+  placeDirectories.set(panel.dataset.societyPanel, directory);
+  form.addEventListener("submit", (event) => searchPlacesByZip(event, directory));
+  directory.distance.addEventListener("change", () => loadPlaceResults(directory));
+  directory.query.addEventListener("input", () => renderPlaceResults(directory));
+});
 els.pickleDateProfileForm?.addEventListener("submit", savePickleDateProfile);
 els.pickleDateSearch?.addEventListener("input", renderPickleDateProfiles);
 els.memberHostForm?.addEventListener("submit", buildMemberHostedEvent);
@@ -292,9 +296,6 @@ els.golfMessageForm.addEventListener("submit", saveGolfMessage);
 els.golfMessageForm.elements.to.addEventListener("input", updateMemberSuggestions);
 els.golfPassBtn.addEventListener("click", passGolfMatch);
 els.golfMessageMatchBtn.addEventListener("click", messageGolfMatch);
-els.golfCourseDistance?.addEventListener("change", renderGolfCourses);
-els.useCurrentGolfLocation?.addEventListener("click", useCurrentGolfLocation);
-els.golfZipSearchForm?.addEventListener("submit", searchGolfCoursesByZip);
 els.lessonForms.forEach((form) => form.addEventListener("submit", saveLessonListing));
 els.adminForm.addEventListener("submit", saveAdmin);
 els.profileForm.addEventListener("submit", saveProfile);
@@ -434,9 +435,13 @@ function loadState() {
     courtResultsKey: "",
     courtResultsUntil: 0,
     courtFallbackUrl: "",
-    golfCourseDistance: "25",
-    golfCourseCoordinates: null,
+    golfCourseDistance: "",
     golfCourseZip: "",
+    golfCourseFilter: "all",
+    golfCourseResults: [],
+    golfCourseResultsKey: "",
+    golfCourseResultsUntil: 0,
+    golfCourseFallbackUrl: "",
     memberHostFormat: "round-robin",
     memberHostDrafts: { "round-robin": { format: "round-robin", matches: [] }, tournament: { format: "tournament", matches: [] } },
     memberHostArchives: [],
@@ -537,6 +542,9 @@ function normalizeState(data) {
   data.courtResultsKey = data.courtResultsKey || "";
   data.courtResultsUntil = Number(data.courtResultsUntil) || 0;
   data.courtFallbackUrl = data.courtFallbackUrl || "";
+  data.golfCourseZip = /^\d{5}$/.test(String(data.golfCourseZip || "")) ? String(data.golfCourseZip) : "";
+  data.golfCourseDistance = ["5", "10", "25", "50", "100", "250"].includes(String(data.golfCourseDistance)) ? String(data.golfCourseDistance) : "";
+  data.golfCourseResults = Array.isArray(data.golfCourseResults) ? data.golfCourseResults : [];
   const legacyHostDraft = data.memberHostDraft || {};
   data.memberHostFormat = data.memberHostFormat || legacyHostDraft.format || "round-robin";
   data.memberHostDrafts = {
@@ -1849,11 +1857,14 @@ function handleSocietyAppClick(event) {
     return;
   }
 
-  const courtFilterButton = event.target.closest("[data-court-filter]");
-  if (courtFilterButton) {
-    state.courtFilter = courtFilterButton.dataset.courtFilter;
+  const placeFilter = event.target.closest("[data-place-filter]");
+  if (placeFilter) {
+    const panel = placeFilter.closest("[data-place-directory]");
+    const directory = placeDirectories.get(panel?.dataset.societyPanel);
+    if (!directory) return;
+    state[`${directory.key}Filter`] = placeFilter.dataset.placeFilter;
     saveState();
-    renderCourtResults();
+    renderPlaceResults(directory);
     return;
   }
 
@@ -1954,10 +1965,11 @@ function setSocietyTab(tab) {
   if (tab === "golfPostTee" && els.golfTeeTimeForm?.elements.zip && !els.golfTeeTimeForm.elements.zip.value) {
     els.golfTeeTimeForm.elements.zip.value = currentSocietyProfile()?.zip || "";
   }
-  if (tab === "courts") {
-    if (els.courtDistance) els.courtDistance.value = state.courtDistance || normalizeMemberRadius(currentSocietyProfile()?.searchRadius);
-    if (els.courtZip) els.courtZip.value = state.courtZip || currentSocietyProfile()?.zip || "";
-    renderCourtDirectory();
+  const directory = placeDirectories.get(tab);
+  if (directory) {
+    directory.distance.value = state[`${directory.key}Distance`] || normalizeMemberRadius(currentSocietyProfile()?.searchRadius);
+    directory.zipInput.value = state[`${directory.key}Zip`] || currentSocietyProfile()?.zip || "";
+    loadPlaceResults(directory);
   }
   if (tab === "pickleDate") {
     renderPickleDateProfiles();
@@ -1966,10 +1978,6 @@ function setSocietyTab(tab) {
   if (tab === "memberHost") {
     fillMemberHostForm();
     renderMemberHostBoard();
-  }
-  if (tab === "golfCourses") {
-    if (els.golfCourseDistance) els.golfCourseDistance.value = state.golfCourseDistance || "25";
-    renderGolfCourses();
   }
   if (tab === "pickleballLessons") {
     renderLessonListings("pickleball");
@@ -2927,82 +2935,98 @@ function matchesDayFilter(day, filter) {
   return normalized === filter;
 }
 
-async function renderCourtDirectory() {
-  if (!els.courtDirectoryList) return;
-  const request = ++courtSearchRequest;
-  const maxMiles = Number(els.courtDistance?.value || state.courtDistance || normalizeMemberRadius(currentSocietyProfile()?.searchRadius));
-  state.courtDistance = String(maxMiles);
-  const zip = String(state.courtZip || currentSocietyProfile()?.zip || "").trim();
-  if (els.courtZip && !els.courtZip.value) els.courtZip.value = zip;
+async function loadPlaceResults(directory) {
+  const { key, label, collection, results } = directory;
+  const request = ++directory.request;
+  const radius = Number(directory.distance.value || normalizeMemberRadius(currentSocietyProfile()?.searchRadius));
+  state[`${key}Distance`] = String(radius);
+  const zip = state[`${key}Zip`] || currentSocietyProfile()?.zip || "";
   if (!/^\d{5}$/.test(zip)) {
-    els.courtDirectoryList.innerHTML = `<article class="society-list-card"><strong>Add a ZIP code</strong><p>Enter any five-digit U.S. ZIP to search for nearby pickleball courts.</p></article>`;
+    results.innerHTML = `<article class="society-list-card"><strong>Add a ZIP code</strong><p>Enter any five-digit U.S. ZIP to search for nearby ${label.toLowerCase()}s.</p></article>`;
     return;
   }
-  const resultKey = `${APP_VERSION}:${zip}:${maxMiles}`;
-  if (state.courtResultsKey !== resultKey || Date.now() >= state.courtResultsUntil) {
-    state.courtResultsKey = "";
-    els.courtDirectoryList.innerHTML = `<div class="empty">Finding pickleball courts within ${maxMiles} miles of ${escapeHtml(zip)}...</div>`;
+
+  const resultKey = `${APP_VERSION}:${zip}:${radius}`;
+  if (state[`${key}ResultsKey`] !== resultKey || Date.now() >= state[`${key}ResultsUntil`]) {
+    state[`${key}ResultsKey`] = "";
+    results.innerHTML = `<div class="empty">Finding ${label.toLowerCase()}s within ${radius} miles of ${escapeHtml(zip)}...</div>`;
     try {
-      const response = await fetch(`/api/pickleball-courts?zip=${encodeURIComponent(zip)}&miles=${encodeURIComponent(maxMiles)}&v=${encodeURIComponent(APP_VERSION)}`);
-      const result = await response.json().catch(() => ({}));
-      if (request !== courtSearchRequest) return;
-      if (!response.ok || !result.ok) throw new Error(result.error || "Court search is unavailable.");
-      state.courtResults = Array.isArray(result.courts) ? result.courts : [];
-      state.courtFallbackUrl = result.fallbackUrl || "";
-      state.courtResultsKey = resultKey;
-      state.courtResultsUntil = Date.now() + COURT_SEARCH_CACHE_MS;
+      const params = new URLSearchParams({ zip, miles: String(radius), v: APP_VERSION });
+      const response = await fetch(`/api/${directory.endpoint}?${params}`);
+      const data = await response.json().catch(() => ({}));
+      if (request !== directory.request) return;
+      if (!response.ok || !data.ok || !Array.isArray(data[collection])) {
+        throw new Error(data.error || "Search is temporarily unavailable.");
+      }
+      state[`${key}Results`] = data[collection];
+      state[`${key}FallbackUrl`] = data.fallbackUrl || "";
+      state[`${key}ResultsKey`] = resultKey;
+      state[`${key}ResultsUntil`] = Date.now() + PLACE_SEARCH_CACHE_MS;
       saveState();
     } catch (error) {
-      if (request !== courtSearchRequest) return;
-      els.courtDirectoryList.innerHTML = `<article class="society-list-card"><strong>We could not load courts right now</strong><p>${escapeHtml(error.message)} Try again or expand your search later.</p></article>`;
+      if (request !== directory.request) return;
+      results.innerHTML = `<article class="society-list-card"><strong>We could not load ${collection} right now</strong><p>${escapeHtml(error.message)} Try again or expand your search later.</p></article>`;
       return;
     }
   }
-  renderCourtResults();
+  renderPlaceResults(directory);
 }
 
-function renderCourtResults() {
-  if (!state.courtResultsKey) return;
-  const query = (els.courtSearch?.value || "").trim().toLowerCase();
-  const filter = state.courtFilter || "all";
-  document.querySelectorAll("[data-court-filter]").forEach((button) => {
-    button.classList.toggle("active", button.dataset.courtFilter === filter);
+function renderPlaceResults(directory) {
+  const { key, panel, collection, results, golf, label } = directory;
+  const filter = state[`${key}Filter`] || "all";
+  panel.querySelectorAll("[data-place-filter]").forEach((button) => {
+    const active = button.dataset.placeFilter === filter;
+    button.classList.toggle("active", active);
+    button.setAttribute("aria-pressed", String(active));
   });
-  const courts = state.courtResults.filter((court) => {
-    const text = `${court.name} ${court.city} ${court.address} ${court.access} ${court.surface} ${court.courts} ${court.note}`.toLowerCase();
-    const filterMatch = filter === "all"
-      || (filter === "club" ? court.access.toLowerCase().includes("club") || court.access.toLowerCase().includes("private") : text.includes(filter));
-    return filterMatch && (!query || text.includes(query));
+  if (!state[`${key}ResultsKey`]) return;
+
+  const query = directory.query.value.trim().toLowerCase();
+  const places = state[`${key}Results`];
+  const visiblePlaces = places.filter((place) => {
+    const access = String(place.access || "").toLowerCase();
+    const search = [place.name, place.city, place.address, access, place.surface, place.courts, place.note].join(" ").toLowerCase();
+    const accessMatches = filter === "all" || (filter === "club"
+      ? place.membershipRequired || place.kind === "Country club" || /\b(club|private|membership)\b/.test(access)
+      : access.includes("public"));
+    return accessMatches && search.includes(query);
   });
-  courts.forEach((court) => placeMapLookup.set(`court:${court.id}`, { ...court, kind: "Pickleball court" }));
-  els.courtDirectoryList.innerHTML = courts.map((court) => `
+
+  for (const place of visiblePlaces) {
+    placeMapLookup.set(`${key}:${place.id}`, { ...place, kind: label });
+  }
+  const fallback = state[`${key}FallbackUrl`];
+  results.innerHTML = visiblePlaces.map((place) => `
     <article class="society-court-card">
-      <span>${escapeHtml(String(court.miles))} miles away | ${escapeHtml(court.city || "Nearby")} | ${escapeHtml(court.surface || "Court")} | ${escapeHtml(court.access || "Verify access")}</span>
-      <strong>${escapeHtml(court.name)}</strong>
-      <p>${escapeHtml(court.address || "Open in Maps for location details")}</p>
-      <p>${escapeHtml(court.courts || "Pickleball courts")} - ${escapeHtml(court.note || "Confirm hours and access before traveling.")}</p>
-      <p class="place-detail-line">Access: ${escapeHtml(court.membershipRequired ? "Membership required" : court.access || "Verify access")} · Cost: ${escapeHtml(court.cost || "Not published")}${court.phone ? ` · ${escapeHtml(court.phone)}` : ""}</p>
+      <span>${escapeHtml([place.miles + " miles away", place.city, place.surface || label, place.access || "Verify access"].filter(Boolean).join(" | "))}</span>
+      <strong>${escapeHtml(place.name)}</strong>
+      <p>${escapeHtml(place.address || "Open in Maps for location details")}</p>
+      <p>${escapeHtml([place.courts || (golf ? "" : "Pickleball courts"), place.note || "Confirm hours and access before traveling."].filter(Boolean).join(" - "))}</p>
+      <p class="place-detail-line">Access: ${escapeHtml(place.membershipRequired ? "Membership required" : place.access || "Verify access")} · Cost: ${escapeHtml(place.cost || (place.ratesUrl ? "See rates" : "Not published"))}${place.phone ? ` · ${escapeHtml(place.phone)}` : ""}</p>
       <div class="course-card-actions">
-        <button data-place-map="court:${escapeHtml(court.id)}" type="button">View map</button>
-        ${court.phone ? `<a href="tel:${escapeHtml(court.phone)}">Call facility</a>` : ""}
-        ${court.website ? `<a href="${escapeHtml(court.website)}" target="_blank" rel="noopener">Website</a>` : ""}
+        <button data-place-map="${key}:${escapeHtml(place.id)}" type="button">View map</button>
+        ${golf && place.bookingUrl ? `<a href="${escapeHtml(place.bookingUrl)}" target="_blank" rel="noopener">View Tee Times</a>` : ""}
+        ${golf && place.ratesUrl ? `<a href="${escapeHtml(place.ratesUrl)}" target="_blank" rel="noopener">View Rates</a>` : ""}
+        ${place.phone ? `<a href="tel:${escapeHtml(place.phone)}">${escapeHtml(place.phoneLabel || (golf ? "Call course" : "Call facility"))}</a>` : ""}
+        ${place.website ? `<a href="${escapeHtml(place.website)}" target="_blank" rel="noopener">Website</a>` : ""}
       </div>
     </article>
-  `).join("") || `<article class="society-list-card"><strong>${state.courtResults.length ? "No courts match these filters" : "No listed courts in this radius"}</strong><p>Try another filter or distance, or search in Maps.</p>${state.courtFallbackUrl ? `<a class="course-map-link" href="${escapeHtml(state.courtFallbackUrl)}" target="_blank" rel="noopener">Search courts in Maps</a>` : ""}</article>`;
+  `).join("") || `<article class="society-list-card"><strong>${places.length ? `No ${collection} match these filters` : `No listed ${collection} in this radius`}</strong><p>Try another filter or distance, or search in Maps.</p>${fallback ? `<a class="course-map-link" href="${escapeHtml(fallback)}" target="_blank" rel="noopener">Search ${collection} in Maps</a>` : ""}</article>`;
 }
 
-function searchCourtsByZip(event) {
+function searchPlacesByZip(event, directory) {
   event.preventDefault();
-  const zip = String(els.courtZip?.value || "").trim();
+  const zip = directory.zipInput.value.trim();
   if (!/^\d{5}$/.test(zip)) {
     showSocietyAccountMessage("Enter a valid five-digit U.S. ZIP code.", "error");
-    els.courtZip?.focus();
+    directory.zipInput.focus();
     return;
   }
-  state.courtZip = zip;
-  state.courtResultsKey = "";
+  state[`${directory.key}Zip`] = zip;
+  state[`${directory.key}ResultsKey`] = "";
   saveState();
-  renderCourtDirectory();
+  loadPlaceResults(directory);
 }
 
 function placeMapUrl(place) {
@@ -3753,87 +3777,6 @@ function renderGolf() {
   renderGolfTeeTimes();
   renderGolfGroups();
   renderGolfMessages();
-  renderGolfCourses();
-}
-
-async function renderGolfCourses() {
-  if (!els.golfCourseList) return;
-  const distance = Number(els.golfCourseDistance?.value || state.golfCourseDistance || 25);
-  state.golfCourseDistance = String(distance);
-  saveState();
-  const profile = currentSocietyProfile();
-  const profileLabel = [profile?.city, profile?.state, profile?.zip].filter(Boolean).join(", ") || "Watkinsville, GA 30677";
-  const label = state.golfCourseZip || profileLabel;
-  if (els.golfCourseZip && !els.golfCourseZip.value) els.golfCourseZip.value = state.golfCourseZip || profile?.zip || "";
-  els.golfCourseLocation.textContent = state.golfCourseCoordinates?.source === "device" ? "Using your current device location" : `Near ${label}`;
-  els.golfCourseList.innerHTML = `<div class="empty">Finding courses within ${distance} miles of ${escapeHtml(label)}...</div>`;
-  try {
-    const params = new URLSearchParams({ miles: String(distance) });
-    if (state.golfCourseCoordinates?.lat && state.golfCourseCoordinates?.lon) {
-      params.set("lat", state.golfCourseCoordinates.lat);
-      params.set("lon", state.golfCourseCoordinates.lon);
-    } else {
-      params.set("location", label);
-    }
-    const response = await fetch(`/api/golf-courses?${params}`);
-    const result = await response.json();
-    if (!response.ok || !result.ok) throw new Error(result.error || "Course search is unavailable.");
-    els.golfCourseLocation.textContent = `Near ${result.locationLabel || label}`;
-    result.courses.forEach((course, index) => placeMapLookup.set(`course:${index}:${course.name}`, { ...course, kind: "Golf course" }));
-    els.golfCourseList.innerHTML = result.courses.length ? result.courses.map((course, index) => `
-      <article class="society-list-card">
-        <strong>${escapeHtml(course.name)}</strong>
-        <span>${course.miles} miles away | ${escapeHtml(course.access)}</span>
-        <p>${escapeHtml(course.address || "Course details available from the course.")}</p>
-        <p class="place-detail-line">Membership: ${escapeHtml(course.membershipRequired ? "Required" : "Not listed as required")} · Cost: ${escapeHtml(course.cost || "Not published")}${course.phone ? ` · Pro shop: ${escapeHtml(course.phone)}` : ""}</p>
-        <div class="course-card-actions">
-          <button data-place-map="course:${index}:${escapeHtml(course.name)}" type="button">View map</button>
-          ${course.website ? `<a href="${escapeHtml(course.website)}" target="_blank" rel="noopener">Course Website</a>` : ""}
-          ${course.bookingUrl && course.access !== "Private" ? `<a class="primary" href="${escapeHtml(course.bookingUrl)}" target="_blank" rel="noopener">View Tee Times</a>` : course.phone ? `<a class="primary" href="tel:${escapeHtml(course.phone)}">Call Pro Shop</a>` : `<span>${course.access === "Private" ? "Member access only" : "Booking details not published"}</span>`}
-        </div>
-      </article>
-    `).join("") : `<div class="empty">No mapped golf courses were found inside ${distance} miles. Try a wider distance.</div>`;
-  } catch (error) {
-    els.golfCourseList.innerHTML = `<div class="empty">${escapeHtml(error.message)} Check your profile city/ZIP or try Use My Current Location.</div>`;
-  }
-}
-
-function golfCourseMapUrl(course) {
-  const query = course.lat && course.lon
-    ? `${course.lat},${course.lon}`
-    : [course.name, course.address].filter(Boolean).join(" ");
-  return `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(query)}`;
-}
-
-function searchGolfCoursesByZip(event) {
-  event.preventDefault();
-  const zip = String(els.golfCourseZip?.value || "").trim();
-  if (!/^\d{5}$/.test(zip)) {
-    showSocietyAccountMessage("Enter a valid five-digit ZIP code.", "error");
-    els.golfCourseZip?.focus();
-    return;
-  }
-  state.golfCourseZip = zip;
-  state.golfCourseCoordinates = null;
-  saveState();
-  renderGolfCourses();
-}
-
-function useCurrentGolfLocation() {
-  if (!navigator.geolocation) {
-    showSocietyAccountMessage("Current location is not supported on this device.", "error");
-    return;
-  }
-  els.golfCourseLocation.textContent = "Requesting your location...";
-  navigator.geolocation.getCurrentPosition((position) => {
-    state.golfCourseCoordinates = { lat: String(position.coords.latitude), lon: String(position.coords.longitude), source: "device" };
-    state.golfCourseZip = "";
-    saveState();
-    renderGolfCourses();
-  }, () => {
-    showSocietyAccountMessage("Location was not shared. Course search will use the city and ZIP in your profile.", "notice");
-    renderGolfCourses();
-  }, { enableHighAccuracy: false, timeout: 10000, maximumAge: 300000 });
 }
 
 function renderGolfMatchDeck() {

@@ -1,4 +1,4 @@
-const APP_VERSION = "2026-12-01-us-court-search-1";
+const APP_VERSION = "2026-12-01-golf-search-parity-1";
 const CACHE_NAME = `club-society-${APP_VERSION}`;
 const versioned = (path) => `${path}?v=${encodeURIComponent(APP_VERSION)}`;
 const ASSETS = [
@@ -37,7 +37,7 @@ self.addEventListener("fetch", (event) => {
   if (event.request.method !== "GET") return;
   const url = new URL(event.request.url);
   if (url.origin !== self.location.origin) return;
-  if (url.pathname === "/api/pickleball-courts") return;
+  if (url.pathname === "/api/pickleball-courts" || url.pathname === "/api/golf-courses") return;
 
   const appFile = event.request.mode === "navigate"
     || ["document", "script", "style", "manifest"].includes(event.request.destination)

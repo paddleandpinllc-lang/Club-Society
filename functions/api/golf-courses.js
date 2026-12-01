@@ -1,87 +1,131 @@
+import courseCatalog from "../../lib/golf-courses-us.mjs";
+import { distanceMiles, lookupUsZip, safeVenueUrl, selectNearbyVenues, venueKey } from "../../lib/venue-search.mjs";
+
+const courseDetails = new Map(Object.entries({
+  "f69816c0-4793-4eca-8998-fc6a121d217f": {
+    name: "University of Georgia Golf Course",
+    address: "2600 Riverbend Road, Athens, GA 30605",
+    access: "Public",
+    phone: "706-369-5739",
+    phoneLabel: "Call Pro Shop",
+    website: "https://golfcourse.uga.edu/",
+    bookingUrl: "https://golfcourse.uga.edu/play/book-a-tee-time/",
+    ratesUrl: "https://golfcourse.uga.edu/play/rates/",
+  },
+  "76ad9ae9-9a3d-4070-80e1-59c28cf76be8": {
+    name: "Lane Creek Golf Club",
+    address: "1201 Club Drive, Bishop, GA 30621",
+    access: "Public",
+    phone: "706-769-6699",
+    phoneLabel: "Call Pro Shop",
+    website: "https://lanecreekgolfclub.com/",
+    bookingUrl: "https://www.chronogolf.com/club/lane-creek-golf-club/teetimes",
+    ratesUrl: "https://lanecreekgolfclub.com/course-rates/",
+  },
+  "d22e579d-9c9f-4d7b-9fcc-a4149fff27bc": {
+    name: "Jennings Mill Country Club",
+    address: "1150 Chambers Court, Watkinsville, GA 30677",
+    city: "Watkinsville",
+    access: "Private",
+    membershipRequired: true,
+    phone: "706-548-3266",
+    website: "https://jenningsmillclub.com/",
+  },
+  "470d05e5-72fe-4d18-9a77-0a5e8302c08e": {
+    name: "The Chimneys Golf Course",
+    address: "338 Monroe Highway, Winder, GA 30680",
+    access: "Public",
+    phone: "770-307-4900",
+    website: "https://www.chimneysgc.com/",
+    bookingUrl: "https://www.chimneysgc.com/",
+  },
+  "519a4b61-286b-4048-8e41-7db4a749a5b6": {
+    name: "The Georgia Club",
+    website: "https://www.thegeorgiaclub.com/golf-experience",
+  },
+}));
+
+const excludedCourseIds = new Set([
+  "00144224-78b9-4647-aeda-0f467afec6e4", // Former Hawthorne Country Club
+  "04577b30-2df9-43aa-991c-866c675560db", // Tee Up 24 simulators
+  "0cfe622a-b97a-4df3-a325-80a6a0a405bc", // High Country Club office
+  "622430bc-c225-4eb8-a864-1d1d616aafbd", // ITL Golf Club simulators
+  "781692ae-12cc-4f12-929f-6c876f4b82a0", // Former Park Hill Golf Club
+  "8866a45d-4c9c-4dc5-bb00-e5f80b8636a2", // Bonnie Brae indoor golf
+  "aa97bba9-bfc0-411d-88a9-e0722cf801a1", // Roosevelt Golf Club simulators
+  "b1c9ec5e-50b3-483a-8cf8-aefa97bbaede", // Mercer Island Golf Club simulators
+  "de8d8b82-3d4f-45ae-9252-e73370019f25", // Former Park Hill Golf Club duplicate
+  "ff66beca-a7d9-45eb-84f9-158f43490b46", // Former Ko'olau Golf Club
+]);
+
+// Prefer course-published details when merging duplicates from the directory.
+const catalog = [
+  ...courseCatalog.courts.filter((course) => courseDetails.has(course.id)),
+  ...courseCatalog.courts.filter((course) => !courseDetails.has(course.id) && !excludedCourseIds.has(course.id)),
+].map((course) => ({ ...course, ...courseDetails.get(course.id) }));
+
 export async function onRequestGet({ request }) {
   const url = new URL(request.url);
   const miles = Math.min(250, Math.max(5, Number(url.searchParams.get("miles")) || 25));
-  const rawLat = url.searchParams.get("lat");
-  const rawLon = url.searchParams.get("lon");
-  let lat = rawLat === null || rawLat === "" ? NaN : Number(rawLat);
-  let lon = rawLon === null || rawLon === "" ? NaN : Number(rawLon);
-  let locationLabel = "Current location";
-  if (!Number.isFinite(lat) || !Number.isFinite(lon)) {
-    const location = String(url.searchParams.get("location") || "Watkinsville, GA 30677").slice(0, 160);
-    const geocode = await fetch(`https://nominatim.openstreetmap.org/search?format=jsonv2&limit=1&countrycodes=us&q=${encodeURIComponent(location)}`, { headers: { "User-Agent": "ClubSociety/1.0 (clubsociety.app)" } });
-    const places = await geocode.json();
-    if (!places[0]) return Response.json({ ok: false, error: "We could not locate that profile city or ZIP." }, { status: 404 });
-    lat = Number(places[0].lat); lon = Number(places[0].lon); locationLabel = places[0].display_name;
-  }
-  const radius = Math.round(miles * 1609.344);
-  const query = `[out:json][timeout:20];nwr(around:${radius},${lat},${lon})[leisure=golf_course];out center tags;`;
-  const data = await fetchOverpass(query);
-  if (!data) {
-    const courses = await fetchNominatimCourses(lat, lon, miles);
-    if (!courses) return Response.json({ ok: false, error: "Nearby course search is temporarily busy." }, { status: 503 });
-    return Response.json({ ok: true, locationLabel, courses, dataSource: "OpenStreetMap search" }, { headers: { "Cache-Control": "public, max-age=900" } });
-  }
-  const courses = data.elements.map((item) => {
-    const tags = item.tags || {}; const courseLat = item.lat || item.center?.lat; const courseLon = item.lon || item.center?.lon;
-    const accessValue = String(tags.access || "").toLowerCase();
-    const access = accessValue === "private" || /country club/i.test(tags.name || "") ? "Private" : "Public / verify access";
-    const website = safeUrl(tags.website || tags["contact:website"]);
-    const bookingUrl = access === "Private" ? "" : safeUrl(tags.booking || tags["contact:booking"] || tags.reservation || tags["tee_times"]);
-    const phone = String(tags.phone || tags["contact:phone"] || "").trim();
-    const cost = String(tags.charge || tags.fee || tags["fee:amount"] || tags["green_fee"] || "").trim();
-    return { name: tags.name || "Golf course", miles: haversine(lat, lon, courseLat, courseLon).toFixed(1), access, membershipRequired: access === "Private", address: [tags["addr:housenumber"], tags["addr:street"], tags["addr:city"], tags["addr:state"], tags["addr:postcode"]].filter(Boolean).join(" "), lat: courseLat, lon: courseLon, website, bookingUrl, phone, cost: cost || "Not published", openingHours: String(tags.opening_hours || "").trim() };
-  }).filter((course) => course.name !== "Golf course").sort((a, b) => Number(a.miles) - Number(b.miles));
-  return Response.json({ ok: true, locationLabel, courses, dataSource: "OpenStreetMap" }, { headers: { "Cache-Control": "public, max-age=900" } });
-}
-
-async function fetchOverpass(query) {
-  const endpoints = ["https://overpass.osm.ch/api/interpreter", "https://overpass-api.de/api/interpreter", "https://overpass.kumi.systems/api/interpreter", "https://overpass.private.coffee/api/interpreter"];
+  const zipParam = url.searchParams.get("zip");
+  const location = url.searchParams.get("location")?.trim().slice(0, 160);
+  const zip = zipParam?.trim() ?? location?.match(/\b(\d{5})(?:-\d{4})?$/)?.[1] ?? "";
   try {
-    return await Promise.any(endpoints.map(async (endpoint) => {
-      const response = await fetch(endpoint, { method: "POST", headers: { "Content-Type": "application/x-www-form-urlencoded", "User-Agent": "ClubSociety/1.0 (clubsociety.app)" }, body: `data=${encodeURIComponent(query)}`, signal: AbortSignal.timeout(10000) });
-      if (!response.ok) throw new Error("Overpass unavailable");
-      return response.json();
-    }));
+    const origin = zipParam !== null
+      ? await lookupUsZip(zip)
+      : legacyCoordinates(url) ?? (zip || !location ? await lookupUsZip(zip || "30677") : await lookupLegacyCity(location));
+    if (origin.error) return Response.json({ ok: false, error: origin.error }, { status: origin.status });
+
+    const courses = selectNearbyVenues(catalog, origin, miles, isDuplicateCourse).map(courseResult);
+    const fallbackUrl = `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(`golf courses near ${origin.locationLabel}`)}`;
+    return Response.json({
+      ok: true, zip, miles, locationLabel: origin.locationLabel, courses, fallbackUrl,
+      dataSource: "Overture Maps Places",
+      dataRelease: courseCatalog.release,
+    }, { headers: { "Cache-Control": "public, max-age=900" } });
   } catch {
-    return null;
+    return Response.json({ ok: false, error: "Course search is temporarily unavailable. Please try again." }, { status: 503 });
   }
 }
 
-async function fetchNominatimCourses(lat, lon, miles) {
-  try {
-    const latOffset = miles / 69;
-    const lonOffset = miles / Math.max(20, 69 * Math.cos(lat * Math.PI / 180));
-    const viewbox = [lon - lonOffset, lat + latOffset, lon + lonOffset, lat - latOffset].join(",");
-    const params = new URLSearchParams({ format: "jsonv2", limit: "50", countrycodes: "us", q: "golf course", viewbox, bounded: "1", addressdetails: "1", extratags: "1" });
-    const response = await fetch(`https://nominatim.openstreetmap.org/search?${params}`, { headers: { "User-Agent": "ClubSociety/1.0 (+https://clubsociety.app)" }, signal: AbortSignal.timeout(12000) });
-    if (!response.ok) return null;
-    const places = await response.json();
-    return places.map((place) => {
-      const tags = place.extratags || {};
-      const name = String(place.name || place.display_name?.split(",")[0] || "").trim();
-      const courseLat = Number(place.lat);
-      const courseLon = Number(place.lon);
-      const accessValue = String(tags.access || "").toLowerCase();
-      const access = accessValue === "private" || /country club/i.test(name) ? "Private" : "Public / verify access";
-      return {
-        name,
-        miles: haversine(lat, lon, courseLat, courseLon).toFixed(1),
-        access,
-        membershipRequired: access === "Private",
-        address: String(place.display_name || ""),
-        lat: courseLat,
-        lon: courseLon,
-        website: safeUrl(tags.website || tags["contact:website"]),
-        bookingUrl: safeUrl(tags.booking || tags["contact:booking"] || tags.reservation || tags["tee_times"]),
-        phone: String(tags.phone || tags["contact:phone"] || "").trim(),
-        cost: String(tags.charge || tags.fee || tags["fee:amount"] || tags["green_fee"] || "Not published"),
-        openingHours: String(tags.opening_hours || "").trim(),
-      };
-    }).filter((course) => course.name && Number(course.miles) <= miles).sort((a, b) => Number(a.miles) - Number(b.miles));
-  } catch {
-    return null;
-  }
+function courseResult(course) {
+  const kind = /\bcountry club\b/i.test(course.name) ? "Country club" : "Golf course";
+  const denverGolf = /^https?:\/\/(www\.)?cityofdenvergolf\.com(?:\/|$)/i.test(course.website);
+  const honoluluGolf = /^https?:\/\/(www\.)?honolulu\.gov\/des\/golf\//i.test(course.website);
+  const publicCourse = denverGolf || honoluluGolf || /\b(municipal|public)\b/i.test(course.name);
+  const access = course.access || (publicCourse ? "Public" : "Verify access");
+  const bookingUrl = course.bookingUrl
+    || (denverGolf ? "https://www.cityofdenvergolf.com/info/book-a-tee-time/" : "")
+    || (/\/[^?#]*tee[-_]?times?\b/i.test(course.website) ? course.website : "");
+  const ratesUrl = course.ratesUrl || (denverGolf ? "https://www.cityofdenvergolf.com/info/rates/" : "");
+  return { ...course, kind, access, bookingUrl: safeVenueUrl(bookingUrl), ratesUrl: safeVenueUrl(ratesUrl) };
 }
 
-function safeUrl(value) { try { const url = new URL(String(value || "")); return ["http:", "https:"].includes(url.protocol) ? url.toString() : ""; } catch { return ""; } }
-function haversine(aLat, aLon, bLat, bLon) { const rad = (n) => n * Math.PI / 180; const dLat = rad(bLat - aLat); const dLon = rad(bLon - aLon); const x = Math.sin(dLat / 2) ** 2 + Math.cos(rad(aLat)) * Math.cos(rad(bLat)) * Math.sin(dLon / 2) ** 2; return 3958.8 * 2 * Math.atan2(Math.sqrt(x), Math.sqrt(1 - x)); }
+function isDuplicateCourse(first, second) {
+  const firstName = venueKey(first.name.replace(/^the\s+/i, ""));
+  const secondName = venueKey(second.name.replace(/^the\s+/i, ""));
+  const separation = distanceMiles(first, second);
+  return (firstName === secondName && separation <= 1.5)
+    || (venueKey(first.address) === venueKey(second.address) && separation <= 0.75);
+}
+
+function legacyCoordinates(url) {
+  const rawLat = url.searchParams.get("lat")?.trim();
+  const rawLon = url.searchParams.get("lon")?.trim();
+  const lat = Number(rawLat);
+  const lon = Number(rawLon);
+  if (!rawLat || !rawLon || !(Math.abs(lat) <= 90 && Math.abs(lon) <= 180)) return null;
+  return { lat, lon, locationLabel: `${lat}, ${lon}` };
+}
+
+async function lookupLegacyCity(location) {
+  const params = new URLSearchParams({ format: "jsonv2", limit: "1", countrycodes: "us", q: location });
+  const response = await fetch(`https://nominatim.openstreetmap.org/search?${params}`, {
+    headers: { "User-Agent": "ClubSociety/1.0 (clubsociety.app)" },
+    signal: AbortSignal.timeout(6500),
+  });
+  if (!response.ok) throw new Error("City lookup unavailable");
+  const [place] = await response.json();
+  if (!place) return { status: 404, error: "We could not locate that profile city or ZIP." };
+  return { lat: Number(place.lat), lon: Number(place.lon), locationLabel: place.display_name };
+}

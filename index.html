@@ -4,12 +4,12 @@
     <meta charset="utf-8">
     <meta name="viewport" content="width=device-width, initial-scale=1">
     <meta name="theme-color" content="#0b2231">
-    <meta name="app-version" content="2026-12-01-us-court-search-1">
+    <meta name="app-version" content="2026-12-01-golf-search-parity-1">
     <title>Club Society</title>
-    <link rel="icon" type="image/png" sizes="32x32" href="/favicon-32.png?v=2026-12-01-us-court-search-1">
-    <link rel="apple-touch-icon" href="/apple-touch-icon.png?v=2026-12-01-us-court-search-1">
-    <link rel="apple-touch-icon" sizes="180x180" href="/apple-touch-icon.png?v=2026-12-01-us-court-search-1">
-    <link rel="manifest" href="/manifest.webmanifest?v=2026-12-01-us-court-search-1">
+    <link rel="icon" type="image/png" sizes="32x32" href="/favicon-32.png?v=2026-12-01-golf-search-parity-1">
+    <link rel="apple-touch-icon" href="/apple-touch-icon.png?v=2026-12-01-golf-search-parity-1">
+    <link rel="apple-touch-icon" sizes="180x180" href="/apple-touch-icon.png?v=2026-12-01-golf-search-parity-1">
+    <link rel="manifest" href="/manifest.webmanifest?v=2026-12-01-golf-search-parity-1">
     <script>
       const localMemberPreviewHost = ["localhost", "127.0.0.1"].includes(window.location.hostname.toLowerCase()) && new URLSearchParams(window.location.search).has("member-preview");
       if (["clubsociety.app", "www.clubsociety.app", "club-society.pages.dev"].includes(window.location.hostname.toLowerCase()) || localMemberPreviewHost) {
@@ -24,7 +24,7 @@
       .member-host main > .view { display: none !important; }
       .member-host main > #societyApp { display: block !important; }
     </style>
-    <link rel="stylesheet" href="styles.css?v=2026-12-01-us-court-search-1">
+    <link rel="stylesheet" href="styles.css?v=2026-12-01-golf-search-parity-1">
   </head>
   <body>
     <aside class="sidebar">
@@ -795,18 +795,18 @@
               </section>
             </div>
 
-            <div class="society-tab" data-society-panel="courts">
+            <div class="society-tab" data-society-panel="courts" data-place-directory="pickleball">
               <section class="society-section">
                 <button class="society-back-button" data-society-tab="home" type="button">Home</button>
                 <p class="eyebrow">Nearby courts</p>
                 <h3>Find a Court</h3>
                 <p class="section-copy">Search any U.S. ZIP and choose how far to look. Distances are measured from the ZIP code center.</p>
-                <form id="courtZipSearchForm" class="course-zip-form">
+                <form id="courtZipSearchForm" class="course-zip-form" data-place-zip-form>
                   <input id="courtZip" name="zip" inputmode="numeric" maxlength="5" pattern="[0-9]{5}" placeholder="Enter ZIP code" required>
                   <button type="submit">Search ZIP</button>
                 </form>
                 <label class="society-range-control">Distance from me
-                  <select id="courtDistance">
+                  <select id="courtDistance" data-place-distance>
                     <option value="5">Within 5 miles</option>
                     <option value="10">Within 10 miles</option>
                     <option value="25" selected>Within 25 miles</option>
@@ -815,13 +815,13 @@
                     <option value="250">Within 250 miles</option>
                   </select>
                 </label>
-                <input id="courtSearch" type="search" placeholder="Search courts, city, access, indoor/outdoor">
+                <input id="courtSearch" type="search" data-place-query placeholder="Search courts, city, access, indoor/outdoor">
                 <div class="society-filter-row court-filter-row">
-                  <button class="active" data-court-filter="all" type="button">All</button>
-                  <button data-court-filter="public" type="button">Public</button>
-                  <button data-court-filter="club" type="button">Club/private</button>
+                  <button class="active" data-place-filter="all" type="button" aria-pressed="true">All</button>
+                  <button data-place-filter="public" type="button" aria-pressed="false">Public</button>
+                  <button data-place-filter="club" type="button" aria-pressed="false">Club/private</button>
                 </div>
-                <div id="courtDirectoryList" class="society-stack"></div>
+                <div id="courtDirectoryList" class="society-stack" data-place-results></div>
                 <p class="section-copy">Court data from Overture Maps, OpenStreetMap contributors, and local recreation sources. <a href="/pickleball-courts-data.md" target="_blank" rel="noopener">Data sources and licenses</a>.</p>
               </section>
             </div>
@@ -970,32 +970,34 @@
               </section>
             </div>
 
-            <div class="society-tab" data-society-panel="golfCourses">
+            <div class="society-tab" data-society-panel="golfCourses" data-place-directory="golf">
               <section class="society-section">
                 <button class="society-back-button" data-society-tab="home" type="button">Home</button>
                 <p class="eyebrow">Nearby courses</p>
                 <h3>Find a Course</h3>
-                <p class="society-section-intro">Choose how far you want to travel and see courses inside that range.</p>
-                <div class="course-location-options">
-                  <button id="useCurrentGolfLocation" class="primary" type="button">Use My Location</button>
-                  <form id="golfZipSearchForm" class="course-zip-form">
-                    <input id="golfCourseZip" name="zip" inputmode="numeric" maxlength="5" pattern="[0-9]{5}" placeholder="Enter ZIP code" required>
-                    <button type="submit">Search ZIP</button>
-                  </form>
-                </div>
-                <div class="course-location-bar"><strong id="golfCourseLocation">Choose your location or enter a ZIP code</strong></div>
+                <p class="section-copy">Search any U.S. ZIP and choose how far to look. Distances are measured from the ZIP code center.</p>
+                <form id="golfZipSearchForm" class="course-zip-form" data-place-zip-form>
+                  <input id="golfCourseZip" name="zip" inputmode="numeric" maxlength="5" pattern="[0-9]{5}" placeholder="Enter ZIP code" required>
+                  <button type="submit">Search ZIP</button>
+                </form>
                 <label class="society-range-control">Distance from me
-                  <select id="golfCourseDistance">
+                  <select id="golfCourseDistance" data-place-distance>
+                    <option value="5">Within 5 miles</option>
                     <option value="10">Within 10 miles</option>
                     <option value="25" selected>Within 25 miles</option>
                     <option value="50">Within 50 miles</option>
-                    <option value="75">Within 75 miles</option>
                     <option value="100">Within 100 miles</option>
                     <option value="250">Within 250 miles</option>
                   </select>
                 </label>
-                <div id="golfCourseList" class="society-stack"></div>
-                <p class="course-data-note">Course discovery uses OpenStreetMap. Live tee-time inventory appears only for public courses and booking partners that provide access.</p>
+                <input id="golfCourseSearch" type="search" data-place-query placeholder="Search courses, city, access">
+                <div class="society-filter-row court-filter-row">
+                  <button class="active" data-place-filter="all" type="button" aria-pressed="true">All</button>
+                  <button data-place-filter="public" type="button" aria-pressed="false">Public</button>
+                  <button data-place-filter="club" type="button" aria-pressed="false">Club/private</button>
+                </div>
+                <div id="golfCourseList" class="society-stack" data-place-results></div>
+                <p class="section-copy">Course listings from Overture Maps and course websites. Maps by OpenStreetMap contributors. <a href="/pickleball-courts-data.md" target="_blank" rel="noopener">Data sources and licenses</a>.</p>
               </section>
             </div>
 
@@ -1893,7 +1895,7 @@
       </section>
     </div>
 
-    <script src="app.js?v=2026-12-01-us-court-search-1"></script>
+    <script src="app.js?v=2026-12-01-golf-search-parity-1"></script>
   </body>
 </html>
 
