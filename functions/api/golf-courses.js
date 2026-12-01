@@ -35,7 +35,7 @@ export async function onRequestGet({ request }) {
 }
 
 async function fetchOverpass(query) {
-  const endpoints = ["https://overpass-api.de/api/interpreter", "https://overpass.kumi.systems/api/interpreter", "https://overpass.private.coffee/api/interpreter"];
+  const endpoints = ["https://overpass.osm.ch/api/interpreter", "https://overpass-api.de/api/interpreter", "https://overpass.kumi.systems/api/interpreter", "https://overpass.private.coffee/api/interpreter"];
   try {
     return await Promise.any(endpoints.map(async (endpoint) => {
       const response = await fetch(endpoint, { method: "POST", headers: { "Content-Type": "application/x-www-form-urlencoded", "User-Agent": "ClubSociety/1.0 (clubsociety.app)" }, body: `data=${encodeURIComponent(query)}`, signal: AbortSignal.timeout(10000) });
