@@ -1,6 +1,6 @@
 # U.S. pickleball court data
 
-`pickleball-courts-us.json` is an extract of [Overture Maps Places](https://docs.overturemaps.org/guides/places/). Club Society selects U.S. pickleball venues with usable street addresses and reformats the records for radius search. See the `release` field for the source version.
+`pickleball-courts-us.mjs` is an extract of [Overture Maps Places](https://docs.overturemaps.org/guides/places/). Club Society selects U.S. pickleball venues with usable street addresses and reformats the records for radius search. See the `release` field for the source version.
 
 See [Overture's complete contributors and license notices](https://docs.overturemaps.org/attribution/#places), including the [CDLA Permissive 2.0 agreement](https://cdla.dev/permissive-2-0/) and [CC0 1.0](https://creativecommons.org/publicdomain/zero/1.0/).
 

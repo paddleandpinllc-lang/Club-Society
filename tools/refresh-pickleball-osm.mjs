@@ -49,6 +49,6 @@ async function extract(region) {
 const courts = (await Promise.all(regions.map(extract))).flat().sort((a, b) => a.id.localeCompare(b.id));
 if (!courts.length) throw new Error("The addressed OSM court extract is empty");
 const records = courts.map((court) => JSON.stringify(court)).join(",\n");
-const output = new URL("../lib/pickleball-courts-osm.json", import.meta.url);
-await writeFile(output, '{ "source": "OpenStreetMap", "courts": [\n' + records + '\n] }\n', "utf8");
+const output = new URL("../lib/pickleball-courts-osm.mjs", import.meta.url);
+await writeFile(output, 'export default { "source": "OpenStreetMap", "courts": [\n' + records + '\n] };\n', "utf8");
 console.log(courts.length + " mapped pickleball venues with street addresses");

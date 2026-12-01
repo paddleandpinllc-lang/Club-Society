@@ -1,5 +1,5 @@
-import nationalDirectory from "../../lib/pickleball-courts-us.json" with { type: "json" };
-import mappedDirectory from "../../lib/pickleball-courts-osm.json" with { type: "json" };
+import nationalDirectory from "../../lib/pickleball-courts-us.mjs";
+import mappedDirectory from "../../lib/pickleball-courts-osm.mjs";
 
 const ATHENS_PICKLEBALL = "https://athensareapickleball.com/where-we-play/";
 const ACC_PICKLEBALL = "https://www.accgov.com/2443/Adult-Sports";

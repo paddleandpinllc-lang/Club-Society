@@ -71,10 +71,10 @@ def main():
                 break
     if not catalog:
         raise SystemExit("No U.S. pickleball courts with usable addresses were found.")
-    output = Path(__file__).resolve().parents[1] / "lib" / "pickleball-courts-us.json"
+    output = Path(__file__).resolve().parents[1] / "lib" / "pickleball-courts-us.mjs"
     records = ",\n".join(json.dumps(court, ensure_ascii=True, separators=(",", ":")) for court in catalog)
     output.write_text(
-        f'{{"release":"{args.release}","courts":[\n{records}\n]}}\n', encoding="utf-8"
+        f'export default {{"release":"{args.release}","courts":[\n{records}\n]}};\n', encoding="utf-8"
     )
     print(f"{len(catalog):,} addressed courts out of {len(rows):,} U.S. listings")
 

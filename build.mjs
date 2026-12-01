@@ -1,4 +1,5 @@
 import { copyFile, mkdir, readFile, rm, writeFile } from "node:fs/promises";
+import mappedCourts from "./lib/pickleball-courts-osm.mjs";
 
 const outputDir = "dist";
 const buildVersion = process.env.CF_PAGES_COMMIT_SHA?.slice(0, 12) || `build-${Date.now()}`;
@@ -37,7 +38,7 @@ for (const file of staticFiles) {
   }
 }
 
-await copyFile("lib/pickleball-courts-osm.json", `${outputDir}/pickleball-courts-osm.json`);
+await writeFile(`${outputDir}/pickleball-courts-osm.json`, JSON.stringify(mappedCourts));
 await copyFile("lib/pickleball-courts-notice.md", `${outputDir}/pickleball-courts-data.md`);
 
 console.log(`Club Society build version: ${buildVersion}`);
