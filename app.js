@@ -4,6 +4,8 @@ const INTEGRATION_CONFIG_KEY = "clubSociety.integrationConfig.v1";
 const PADDLE_PINT_SYNC_CONFIG_KEY = "clubSociety.paddlePintSync.v1";
 const PADDLE_PINT_ENDPOINT_URL = "https://clubsociety.app/api/paddle-pint";
 const APP_VERSION = document.querySelector('meta[name="app-version"]')?.content || "local-dev";
+const COURT_SEARCH_CACHE_MS = 15 * 60 * 1000;
+let courtSearchRequest = 0;
 const STORAGE_SCHEMA_VERSION = 3;
 const currentHost = window.location.hostname.toLowerCase();
 const MEMBER_APP_HOSTS = new Set(["clubsociety.app", "www.clubsociety.app", "club-society.pages.dev"]);
@@ -426,10 +428,12 @@ function loadState() {
     quickGames: [],
     quickGameFilter: "all",
     courtFilter: "all",
-    courtDistance: "25",
+    courtDistance: "",
     courtZip: "",
     courtResults: [],
     courtResultsKey: "",
+    courtResultsUntil: 0,
+    courtMapSearchAvailable: true,
     courtFallbackUrl: "",
     golfCourseDistance: "25",
     golfCourseCoordinates: null,
@@ -528,10 +532,11 @@ function normalizeState(data) {
   data.quickGames = data.quickGames || [];
   data.quickGameFilter = data.quickGameFilter || "all";
   data.courtFilter = data.courtFilter || "all";
-  data.courtDistance = data.courtDistance || "25";
+  data.courtDistance = ["5", "10", "25", "50", "100", "250"].includes(String(data.courtDistance)) ? String(data.courtDistance) : "";
   data.courtZip = /^\d{5}$/.test(String(data.courtZip || "")) ? String(data.courtZip) : "";
   data.courtResults = (data.courtResults || []).filter((item) => item && typeof item === "object");
   data.courtResultsKey = data.courtResultsKey || "";
+  data.courtResultsUntil = Number(data.courtResultsUntil) || 0;
   data.courtFallbackUrl = data.courtFallbackUrl || "";
   const legacyHostDraft = data.memberHostDraft || {};
   data.memberHostFormat = data.memberHostFormat || legacyHostDraft.format || "round-robin";
@@ -1951,7 +1956,7 @@ function setSocietyTab(tab) {
     els.golfTeeTimeForm.elements.zip.value = currentSocietyProfile()?.zip || "";
   }
   if (tab === "courts") {
-    if (els.courtDistance) els.courtDistance.value = state.courtDistance || "25";
+    if (els.courtDistance) els.courtDistance.value = state.courtDistance || normalizeMemberRadius(currentSocietyProfile()?.searchRadius);
     if (els.courtZip) els.courtZip.value = state.courtZip || currentSocietyProfile()?.zip || "";
     renderCourtDirectory();
   }
@@ -2925,7 +2930,8 @@ function matchesDayFilter(day, filter) {
 
 async function renderCourtDirectory() {
   if (!els.courtDirectoryList) return;
-  const maxMiles = Number(els.courtDistance?.value || state.courtDistance || 25);
+  const request = ++courtSearchRequest;
+  const maxMiles = Number(els.courtDistance?.value || state.courtDistance || normalizeMemberRadius(currentSocietyProfile()?.searchRadius));
   state.courtDistance = String(maxMiles);
   const zip = String(state.courtZip || currentSocietyProfile()?.zip || "").trim();
   if (els.courtZip && !els.courtZip.value) els.courtZip.value = zip;
@@ -2934,17 +2940,22 @@ async function renderCourtDirectory() {
     return;
   }
   const resultKey = `${zip}:${maxMiles}`;
-  if (state.courtResultsKey !== resultKey) {
+  if (state.courtResultsKey !== resultKey || Date.now() >= state.courtResultsUntil) {
+    state.courtResultsKey = "";
     els.courtDirectoryList.innerHTML = `<div class="empty">Finding pickleball courts within ${maxMiles} miles of ${escapeHtml(zip)}...</div>`;
     try {
-      const response = await fetch(`/api/pickleball-courts?zip=${encodeURIComponent(zip)}&miles=${encodeURIComponent(maxMiles)}`);
+      const response = await fetch(`/api/pickleball-courts?zip=${encodeURIComponent(zip)}&miles=${encodeURIComponent(maxMiles)}&v=${encodeURIComponent(APP_VERSION)}`);
       const result = await response.json().catch(() => ({}));
+      if (request !== courtSearchRequest) return;
       if (!response.ok || !result.ok) throw new Error(result.error || "Court search is unavailable.");
       state.courtResults = Array.isArray(result.courts) ? result.courts : [];
       state.courtFallbackUrl = result.fallbackUrl || "";
+      state.courtMapSearchAvailable = result.mapSearchAvailable !== false;
       state.courtResultsKey = resultKey;
+      state.courtResultsUntil = Date.now() + (state.courtResults.length && state.courtMapSearchAvailable ? COURT_SEARCH_CACHE_MS : 0);
       saveState();
     } catch (error) {
+      if (request !== courtSearchRequest) return;
       els.courtDirectoryList.innerHTML = `<article class="society-list-card"><strong>We could not load courts right now</strong><p>${escapeHtml(error.message)} Try again or expand your search later.</p></article>`;
       return;
     }
@@ -2953,6 +2964,7 @@ async function renderCourtDirectory() {
 }
 
 function renderCourtResults() {
+  if (!state.courtResultsKey) return;
   const query = (els.courtSearch?.value || "").trim().toLowerCase();
   const filter = state.courtFilter || "all";
   document.querySelectorAll("[data-court-filter]").forEach((button) => {
@@ -2978,7 +2990,7 @@ function renderCourtResults() {
         ${court.website ? `<a href="${escapeHtml(court.website)}" target="_blank" rel="noopener">Website</a>` : ""}
       </div>
     </article>
-  `).join("") || `<article class="society-list-card"><strong>No mapped courts were returned</strong><p>Increase your distance, try another ZIP, or open the live map search.</p>${state.courtFallbackUrl ? `<a class="course-map-link" href="${escapeHtml(state.courtFallbackUrl)}" target="_blank" rel="noopener">Search courts in Maps</a>` : ""}</article>`;
+  `).join("") || `<article class="society-list-card"><strong>${state.courtResults.length ? "No courts match these filters" : state.courtMapSearchAvailable ? "No courts found in this radius" : "Live court search is temporarily unavailable"}</strong><p>Try another filter or distance, or open the live map search.</p>${state.courtFallbackUrl ? `<a class="course-map-link" href="${escapeHtml(state.courtFallbackUrl)}" target="_blank" rel="noopener">Search courts in Maps</a>` : ""}</article>`;
 }
 
 function searchCourtsByZip(event) {
