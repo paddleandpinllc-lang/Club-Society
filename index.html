@@ -4,12 +4,12 @@
     <meta charset="utf-8">
     <meta name="viewport" content="width=device-width, initial-scale=1">
     <meta name="theme-color" content="#0b2231">
-    <meta name="app-version" content="2026-10-05-member-tagline-1">
+    <meta name="app-version" content="2026-12-01-profile-preferences-1">
     <title>Club Society</title>
-    <link rel="icon" type="image/png" sizes="32x32" href="/favicon-32.png?v=2026-10-05-member-tagline-1">
-    <link rel="apple-touch-icon" href="/apple-touch-icon.png?v=2026-10-05-member-tagline-1">
-    <link rel="apple-touch-icon" sizes="180x180" href="/apple-touch-icon.png?v=2026-10-05-member-tagline-1">
-    <link rel="manifest" href="/manifest.webmanifest?v=2026-10-05-member-tagline-1">
+    <link rel="icon" type="image/png" sizes="32x32" href="/favicon-32.png?v=2026-12-01-profile-preferences-1">
+    <link rel="apple-touch-icon" href="/apple-touch-icon.png?v=2026-12-01-profile-preferences-1">
+    <link rel="apple-touch-icon" sizes="180x180" href="/apple-touch-icon.png?v=2026-12-01-profile-preferences-1">
+    <link rel="manifest" href="/manifest.webmanifest?v=2026-12-01-profile-preferences-1">
     <script>
       const localMemberPreviewHost = ["localhost", "127.0.0.1"].includes(window.location.hostname.toLowerCase()) && new URLSearchParams(window.location.search).has("member-preview");
       if (["clubsociety.app", "www.clubsociety.app", "club-society.pages.dev"].includes(window.location.hostname.toLowerCase()) || localMemberPreviewHost) {
@@ -24,7 +24,7 @@
       .member-host main > .view { display: none !important; }
       .member-host main > #societyApp { display: block !important; }
     </style>
-    <link rel="stylesheet" href="styles.css?v=2026-10-05-member-tagline-1">
+    <link rel="stylesheet" href="styles.css?v=2026-12-01-profile-preferences-1">
   </head>
   <body>
     <aside class="sidebar">
@@ -230,6 +230,11 @@
                       <input name="firstName" placeholder="First name" required>
                       <input name="lastName" placeholder="Last name" required>
                     </div>
+                    <input name="username" maxlength="30" placeholder="Public username (optional)">
+                    <label class="checkbox-line society-check">
+                      <input name="useUsernameSignup" type="checkbox">
+                      Show my username instead of my real name to other members.
+                    </label>
                     <input name="email" type="email" placeholder="Email address" required>
                     <div class="form-pair">
                       <input name="password" type="password" placeholder="Create password" minlength="8" autocomplete="new-password" required>
@@ -250,6 +255,15 @@
                       <option value="pickleball">Your sport: Pickleball</option>
                       <option value="golf">Your sport: Golf</option>
                     </select>
+                    <fieldset class="member-interest-picker">
+                      <legend>What are you interested in?</legend>
+                      <label><input name="interests" type="checkbox" value="Pickleball"> Pickleball</label>
+                      <label><input name="interests" type="checkbox" value="Golf"> Golf</label>
+                      <label><input name="interests" type="checkbox" value="Social Meetups"> Social Meetups</label>
+                      <label><input name="interests" type="checkbox" value="Tournaments"> Tournaments</label>
+                      <label><input name="interests" type="checkbox" value="Lessons & Clinics"> Lessons &amp; Clinics</label>
+                      <label><input name="interests" type="checkbox" value="Charity Events"> Charity Events</label>
+                    </fieldset>
                     <select name="pickleballLevel">
                       <option value="">Pickleball level</option>
                       <option>2.5 Beginner</option>
@@ -265,6 +279,16 @@
                       <input name="state" value="GA" placeholder="State">
                     </div>
                     <input name="zip" inputmode="numeric" value="30677" placeholder="ZIP code">
+                    <label class="profile-radius-field">My home-area radius
+                      <select name="searchRadius">
+                        <option value="10">10 miles</option>
+                        <option value="25" selected>25 miles</option>
+                        <option value="50">50 miles</option>
+                        <option value="100">100 miles</option>
+                        <option value="250">250 miles</option>
+                      </select>
+                      <small>Controls the players, messages, and nearby activity shown after sign-in.</small>
+                    </label>
                     <label class="checkbox-line society-check">
                       <input name="stayLoggedIn" type="checkbox" checked>
                       Keep me signed in on this device.
@@ -334,6 +358,7 @@
                   <div class="member-sport-switch" aria-label="Choose a sport">
                     <button class="active" data-home-sport="pickleball" type="button"><span aria-hidden="true">●</span> Pickleball</button>
                     <button data-home-sport="golf" type="button"><span aria-hidden="true">⚑</span> Golf</button>
+                    <button data-home-sport="both" type="button"><span aria-hidden="true">◆</span> Both</button>
                   </div>
                   <button class="member-primary-action" data-home-post type="button"><span>+</span> Post a game</button>
                 </section>
@@ -354,6 +379,8 @@
                   </div>
                   <small>Defaults to 25 miles from the ZIP in your profile. Expand it anytime.</small>
                 </form>
+
+                <section id="memberPreferenceSummary" class="member-preference-summary" aria-label="Your player preferences"></section>
 
                 <div class="member-quick-actions" aria-label="Member shortcuts">
                   <button data-home-find type="button"><span>⌖</span><strong>Find</strong><small>Players &amp; games</small></button>
@@ -379,6 +406,15 @@
                   </div>
                   <p id="memberDiscoveryNote" class="member-discovery-note">Showing member activity near your profile ZIP.</p>
                   <div id="memberDiscoveryList" class="member-discovery-list"></div>
+                </section>
+
+                <section class="member-upcoming-section">
+                  <div class="member-section-title">
+                    <div><span>Coming soon nearby</span><h3>Events for you</h3></div>
+                    <button data-society-tab="events" type="button">View all &rarr;</button>
+                  </div>
+                  <div id="memberUpcomingEvents" class="member-upcoming-events"></div>
+                  <button class="member-post-event-link" data-society-tab="memberEventCreate" type="button">Don&rsquo;t see an event? Post one</button>
                 </section>
 
                 <section class="society-profile-activity-grid member-activity-summary">
@@ -415,6 +451,11 @@
                       <input name="firstName" placeholder="First name">
                       <input name="lastName" placeholder="Last name">
                     </div>
+                    <input name="username" maxlength="30" placeholder="Public username (optional)">
+                    <label class="checkbox-line society-check">
+                      <input name="useUsername" type="checkbox">
+                      Use my username publicly instead of my real name.
+                    </label>
                     <input name="email" type="email" placeholder="Email">
                     <input name="phone" type="tel" placeholder="Phone">
                     <div class="form-pair">
@@ -422,6 +463,32 @@
                       <input name="state" placeholder="State">
                     </div>
                     <input name="zip" inputmode="numeric" placeholder="ZIP">
+                    <label>Primary sports
+                      <select name="preferredSport">
+                        <option value="pickleball">Pickleball</option>
+                        <option value="golf">Golf</option>
+                        <option value="both">Golf + Pickleball</option>
+                      </select>
+                    </label>
+                    <fieldset class="member-interest-picker">
+                      <legend>Interests</legend>
+                      <label><input name="interests" type="checkbox" value="Pickleball"> Pickleball</label>
+                      <label><input name="interests" type="checkbox" value="Golf"> Golf</label>
+                      <label><input name="interests" type="checkbox" value="Social Meetups"> Social Meetups</label>
+                      <label><input name="interests" type="checkbox" value="Tournaments"> Tournaments</label>
+                      <label><input name="interests" type="checkbox" value="Lessons & Clinics"> Lessons &amp; Clinics</label>
+                      <label><input name="interests" type="checkbox" value="Charity Events"> Charity Events</label>
+                    </fieldset>
+                    <label class="profile-radius-field">Home-area radius
+                      <select name="searchRadius">
+                        <option value="10">10 miles</option>
+                        <option value="25">25 miles</option>
+                        <option value="50">50 miles</option>
+                        <option value="100">100 miles</option>
+                        <option value="250">250 miles</option>
+                      </select>
+                      <small>Messages, players, and happenings will default to this distance from your home ZIP.</small>
+                    </label>
                     <textarea name="bio" rows="2" placeholder="Short intro, playing style, favorite courts/courses..."></textarea>
                     <label class="checkbox-line society-check">
                       <input name="allowMessages" type="checkbox" checked>
@@ -461,6 +528,18 @@
               </section>
             </div>
 
+            <div class="society-tab" data-society-panel="placesMenu">
+              <section class="society-section member-menu-page">
+                <button class="society-back-button" data-society-tab="home" type="button">Home</button>
+                <p class="eyebrow">Places to play</p>
+                <h3>Choose a court or course</h3>
+                <div class="member-menu-grid places-choice-grid">
+                  <button data-society-tab="courts" type="button"><span>Pickleball</span><strong>Find courts near your home ZIP</strong></button>
+                  <button data-society-tab="golfCourses" type="button"><span>Golf</span><strong>Find courses, booking, and contact details</strong></button>
+                </div>
+              </section>
+            </div>
+
             <div class="society-tab" data-society-panel="postMenu">
               <section class="society-section member-menu-page">
                 <button class="society-back-button" data-society-tab="home" type="button">Home</button>
@@ -487,9 +566,13 @@
                 <h3>Post an event or social</h3>
                 <form id="memberEventForm" class="society-form society-post-form">
                   <input name="title" placeholder="Event name" required>
-                  <div class="form-pair"><select name="sport"><option>Pickleball</option><option>Golf</option><option>Both</option></select><input name="zip" inputmode="numeric" maxlength="5" pattern="[0-9]{5}" placeholder="ZIP code" required></div>
+                  <div class="form-pair"><select name="sport"><option>Pickleball</option><option>Golf</option><option>Both</option></select><select name="category" required><option value="">Event type</option><option>Social Meetup</option><option>Tournament</option><option>Charity Event</option><option>Clinic / Lesson</option><option>League / Open Play</option><option>Other</option></select></div>
+                  <div class="form-pair"><select name="charityStatus" required><option value="non-charity">Non-charity event</option><option value="charity">Charity event</option></select><input name="zip" inputmode="numeric" maxlength="5" pattern="[0-9]{5}" placeholder="ZIP code" required></div>
                   <div class="form-pair"><input name="date" type="date" required><input name="time" type="time" required></div>
                   <input name="location" placeholder="Venue or meeting place" required>
+                  <input name="website" type="url" placeholder="Event website or registration link" required>
+                  <div class="form-pair"><input name="contactName" placeholder="Contact name" required><input name="contactEmail" type="email" placeholder="Contact email" required></div>
+                  <div class="form-pair"><input name="contactPhone" type="tel" placeholder="Contact phone"><input name="cost" placeholder="Cost, donation, or Free" required></div>
                   <textarea name="note" rows="3" placeholder="What should members know?"></textarea>
                   <label class="event-photo-field"><span>Add an event image <small>Optional. We will use the matching sport placeholder if omitted.</small></span><input name="eventImage" type="file" accept="image/*"></label>
                   <button class="primary" type="submit">Publish Event</button>
@@ -729,6 +812,7 @@
                     <option value="25" selected>Within 25 miles</option>
                     <option value="50">Within 50 miles</option>
                     <option value="100">Within 100 miles</option>
+                    <option value="250">Within 250 miles</option>
                   </select>
                 </label>
                 <input id="courtSearch" type="search" placeholder="Search courts, city, access, indoor/outdoor">
@@ -786,7 +870,15 @@
                 <p class="eyebrow">Events + tournaments</p>
                 <h3>Events near you</h3>
                 <div class="member-scope-slot"></div>
+                <div class="society-filter-row member-event-filters">
+                  <button class="active" data-member-event-filter="all" type="button">All</button>
+                  <button data-member-event-filter="charity" type="button">Charity</button>
+                  <button data-member-event-filter="non-charity" type="button">Community</button>
+                  <button data-member-event-filter="tournament" type="button">Tournaments</button>
+                  <button data-member-event-filter="social" type="button">Social</button>
+                </div>
                 <div id="memberEventList" class="society-stack"></div>
+                <button class="primary member-post-event-link" data-society-tab="memberEventCreate" type="button">Post an Event</button>
               </section>
             </div>
 
@@ -897,6 +989,8 @@
                     <option value="25" selected>Within 25 miles</option>
                     <option value="50">Within 50 miles</option>
                     <option value="75">Within 75 miles</option>
+                    <option value="100">Within 100 miles</option>
+                    <option value="250">Within 250 miles</option>
                   </select>
                 </label>
                 <div id="golfCourseList" class="society-stack"></div>
@@ -917,6 +1011,7 @@
                 <button class="society-back-button" data-society-tab="home" type="button">Home</button>
                 <p class="eyebrow">Messages</p>
                 <h3>Member chat</h3>
+                <aside class="private-message-warning" role="note"><strong>Private-message safety</strong><span>Never share your home address, financial information, passwords, verification codes, or other sensitive personal information.</span></aside>
                 <form id="golfMessageForm" class="society-form">
                   <input name="to" list="memberSuggestionList" placeholder="To: start typing a member name" autocomplete="off" required>
                   <datalist id="memberSuggestionList"></datalist>
@@ -975,6 +1070,18 @@
                   <article><span>02</span><strong>Golf + pickleball style</strong><p>Shop apparel and accessories made for time on and off the court or course.</p></article>
                   <article><span>03</span><strong>Paddle + Pin experience</strong><p>Your Club Society membership connects play, people, and the brand behind it.</p></article>
                 </div>
+              </section>
+            </div>
+
+            <div class="place-map-modal" id="placeMapModal" hidden aria-hidden="true">
+              <button class="place-map-backdrop" data-place-map-close type="button" aria-label="Close map"></button>
+              <section class="place-map-dialog" role="dialog" aria-modal="true" aria-labelledby="placeMapTitle">
+                <button class="place-map-close" data-place-map-close type="button" aria-label="Close map">&times;</button>
+                <span class="society-kicker">Location</span>
+                <h3 id="placeMapTitle">Map</h3>
+                <p id="placeMapDetails"></p>
+                <iframe id="placeMapFrame" title="Location map" loading="lazy" referrerpolicy="no-referrer"></iframe>
+                <a id="placeMapExternal" class="course-map-link" target="_blank" rel="noopener">Open full map</a>
               </section>
             </div>
 
@@ -1785,7 +1892,7 @@
       </section>
     </div>
 
-    <script src="app.js?v=2026-10-05-member-tagline-1"></script>
+    <script src="app.js?v=2026-12-01-profile-preferences-1"></script>
   </body>
 </html>
 

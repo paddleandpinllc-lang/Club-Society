@@ -342,7 +342,8 @@ async function getMemberDirectory(payload, env, corsHeaders) {
       const coordinates = await coordinatesForZips(allZips);
       const origin = coordinates.get(requestedZip);
       if (!origin) return json({ ok: false, error: "We could not locate that U.S. ZIP code" }, 400, corsHeaders);
-      profiles = addDistanceAndFilter(profiles, origin, coordinates, radiusMiles);
+      profiles = addDistanceAndFilter(profiles, origin, coordinates, radiusMiles)
+        .filter((item) => item.milesAway <= Number(item.searchRadius || 25));
       activities = addDistanceAndFilter(activities, origin, coordinates, radiusMiles);
       groups = addDistanceAndFilter(groups, origin, coordinates, radiusMiles);
       lessons = addDistanceAndFilter(lessons, origin, coordinates, radiusMiles);
@@ -372,6 +373,8 @@ function publicMemberProfile(row) {
     id: String(saved.id || `member-${row.id}`),
     firstName: cleanText(saved.firstName || row.first_name),
     lastName: lastInitial(saved.lastName || row.last_name),
+    username: cleanText(saved.username).replace(/^@+/, "").slice(0, 32),
+    useUsername: saved.useUsername === true,
     email: cleanEmail(row.email),
     gender: cleanText(saved.gender || row.gender),
     age: cleanText(saved.age || row.age),
@@ -379,6 +382,8 @@ function publicMemberProfile(row) {
     state: cleanText(saved.state || row.state),
     zip: cleanText(saved.zip || row.zip),
     preferredSport: cleanText(saved.preferredSport || row.sport || "both"),
+    interests: (Array.isArray(saved.interests) ? saved.interests : []).map(cleanText).filter(Boolean).slice(0, 12),
+    searchRadius: String(Math.min(250, Math.max(5, Number(saved.searchRadius) || 25))),
     pickleballLevel: cleanText(saved.pickleballLevel),
     handicap: cleanText(saved.handicap),
     bio: cleanText(saved.bio),
@@ -402,7 +407,10 @@ function publicMemberProfile(row) {
 
 function publicMemberActivities(row, ownerSelf = false) {
   const appState = safeJsonParse(row.app_state_json, {});
-  const ownerName = `${cleanText(row.first_name)} ${lastInitial(row.last_name)}`.trim() || "Club member";
+  const savedProfiles = Array.isArray(appState.profiles) ? appState.profiles : [];
+  const saved = savedProfiles.find((profile) => cleanEmail(profile?.email) === cleanEmail(row.email)) || savedProfiles[0] || {};
+  const username = cleanText(saved.username).replace(/^@+/, "").slice(0, 32);
+  const ownerName = saved.useUsername === true && username ? `@${username}` : `${cleanText(row.first_name)} ${lastInitial(row.last_name)}`.trim() || "Club member";
   const fallbackZip = cleanText(row.zip);
   const cleanActivity = (item, sport, type) => {
     if (!item || typeof item !== "object") return null;
@@ -419,9 +427,19 @@ function publicMemberActivities(row, ownerSelf = false) {
       note: cleanText(item.note),
       spots: cleanText(item.spots || item.playersNeeded),
       ownerName,
+      ownerEmail: cleanEmail(row.email),
       ownerSelf,
+      messageRadius: String(Math.min(250, Math.max(5, Number(saved.searchRadius) || 25))),
       imageDataUrl: image.startsWith("data:image/") && image.length <= 220000 ? image : "",
       createdAt: cleanText(item.createdAt || item.updatedAt),
+      category: type === "event" ? cleanText(item.category) : "",
+      charityStatus: type === "event" ? cleanText(item.charityStatus) : "",
+      website: type === "event" ? safePublicUrl(item.website) : "",
+      contactName: type === "event" ? cleanText(item.contactName) : "",
+      contactEmail: type === "event" ? cleanEmail(item.contactEmail) : "",
+      contactPhone: type === "event" ? cleanText(item.contactPhone) : "",
+      cost: type === "event" ? cleanText(item.cost) : "",
+      approvalStatus: type === "event" ? cleanText(item.approvalStatus) : "",
     };
   };
   return [
@@ -434,7 +452,10 @@ function publicMemberActivities(row, ownerSelf = false) {
 
 function publicMemberGroups(row) {
   const appState = safeJsonParse(row.app_state_json, {});
-  const ownerName = `${cleanText(row.first_name)} ${lastInitial(row.last_name)}`.trim() || "Club member";
+  const savedProfiles = Array.isArray(appState.profiles) ? appState.profiles : [];
+  const saved = savedProfiles.find((profile) => cleanEmail(profile?.email) === cleanEmail(row.email)) || savedProfiles[0] || {};
+  const username = cleanText(saved.username).replace(/^@+/, "").slice(0, 32);
+  const ownerName = saved.useUsername === true && username ? `@${username}` : `${cleanText(row.first_name)} ${lastInitial(row.last_name)}`.trim() || "Club member";
   return (Array.isArray(appState.clubGroups) ? appState.clubGroups : [])
     .filter((group) => group && typeof group === "object" && group.visibility === "public" && group.remoteCopy !== true)
     .filter((group) => !group.ownerEmail || cleanEmail(group.ownerEmail) === cleanEmail(row.email))
@@ -803,6 +824,7 @@ function sanitizeAppState(value) {
     "clubGroups",
     "casualMatches",
     "quickGames",
+    "memberEvents",
     "posts",
     "golfTeeTimes",
     "golfGroups",
@@ -811,6 +833,7 @@ function sanitizeAppState(value) {
     "societyFriendFilter",
     "quickGameFilter",
     "casualMatchFilter",
+    "memberEventFilter",
     "courtFilter",
     "memberHostDrafts",
     "memberHostArchives",
@@ -935,6 +958,15 @@ function fullName(member) {
 
 function cleanText(value) {
   return String(value || "").trim().slice(0, 1000);
+}
+
+function safePublicUrl(value) {
+  try {
+    const url = new URL(String(value || ""));
+    return ["http:", "https:"].includes(url.protocol) ? url.toString() : "";
+  } catch {
+    return "";
+  }
 }
 
 function lastInitial(value) {

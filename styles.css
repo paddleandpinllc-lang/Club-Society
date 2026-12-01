@@ -3567,7 +3567,7 @@ textarea {
   border-radius: 30px;
   background:
     linear-gradient(90deg, rgba(4, 38, 31, 0.98) 0%, rgba(4, 38, 31, 0.92) 42%, rgba(4, 38, 31, 0.62) 72%, rgba(4, 38, 31, 0.54) 100%),
-    url("club-society-sports-background-v1.png?v=2026-10-05-member-tagline-1") right -24px top -14px / 72% auto no-repeat,
+    url("club-society-sports-background-v1.png?v=2026-12-01-profile-preferences-1") right -24px top -14px / 72% auto no-repeat,
     #073d31 !important;
   box-shadow: 0 30px 70px rgba(7, 55, 44, 0.17);
 }
@@ -3816,7 +3816,7 @@ textarea {
     border-radius: 24px;
     background:
       linear-gradient(90deg, rgba(4, 38, 31, 0.96) 0%, rgba(4, 38, 31, 0.88) 54%, rgba(4, 38, 31, 0.6) 100%),
-      url("club-society-sports-background-v1.png?v=2026-10-05-member-tagline-1") right 2px top 58px / 92% auto no-repeat,
+      url("club-society-sports-background-v1.png?v=2026-12-01-profile-preferences-1") right 2px top 58px / 92% auto no-repeat,
       #073d31 !important;
   }
 
@@ -3993,7 +3993,7 @@ textarea {
   border-radius: 28px;
   background:
     linear-gradient(105deg, rgba(4, 42, 34, 0.97), rgba(4, 57, 44, 0.88)),
-    url("club-society-sports-background-v1.png?v=2026-10-05-member-tagline-1") right center / 68% auto no-repeat,
+    url("club-society-sports-background-v1.png?v=2026-12-01-profile-preferences-1") right center / 68% auto no-repeat,
     #063d31;
   color: #fff;
   box-shadow: 0 22px 48px rgba(8, 44, 35, 0.19);
@@ -4436,6 +4436,109 @@ textarea {
   .member-discovery-content strong { font-size: 1.08rem; }
   .member-shop-page { width: calc(100% - 24px); padding-top: 14px; }
   .member-shop-benefits { grid-template-columns: 1fr; }
+}
+
+.member-interest-picker {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 9px;
+  margin: 0;
+  padding: 14px;
+  border: 1px solid rgba(13, 71, 57, .16);
+  border-radius: 16px;
+}
+
+.member-interest-picker legend {
+  padding: 0 7px;
+  color: var(--green);
+  font-size: .72rem;
+  font-weight: 950;
+  letter-spacing: .07em;
+  text-transform: uppercase;
+}
+
+.member-interest-picker label {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 40px;
+  font-weight: 800;
+}
+
+.member-interest-picker input { width: 18px; height: 18px; }
+.profile-radius-field { display: grid; gap: 7px; }
+.profile-radius-field small { color: var(--muted); font-weight: 650; line-height: 1.4; }
+
+.member-preference-summary {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin: 14px 0 4px;
+}
+
+.member-preference-summary span {
+  padding: 8px 11px;
+  border: 1px solid rgba(13, 71, 57, .14);
+  border-radius: 999px;
+  background: rgba(255,255,255,.82);
+  color: var(--green);
+  font-size: .72rem;
+  font-weight: 900;
+}
+
+.member-upcoming-section {
+  margin-top: 22px;
+  padding: 18px;
+  border: 1px solid rgba(13, 71, 57, .13);
+  border-radius: 22px;
+  background: rgba(255,255,255,.76);
+}
+
+.member-upcoming-section > header { display:flex; justify-content:space-between; gap:14px; align-items:end; margin-bottom:12px; }
+.member-upcoming-section > header p { margin:0; color:var(--muted); font-size:.75rem; font-weight:900; text-transform:uppercase; letter-spacing:.08em; }
+.member-upcoming-section > header h3 { margin:3px 0 0; color:var(--navy); font-family:Georgia,"Times New Roman",serif; font-size:1.5rem; }
+.member-upcoming-section > header button { border:0; background:transparent; color:var(--green); font-weight:900; }
+.member-upcoming-events { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:10px; }
+.member-upcoming-event { display:grid; gap:5px; min-height:116px; padding:14px; border:1px solid rgba(13,71,57,.14); border-radius:16px; background:#fffdf7; color:var(--navy); text-align:left; }
+.member-upcoming-event span { color:var(--green); font-size:.67rem; font-weight:950; letter-spacing:.07em; text-transform:uppercase; }
+.member-upcoming-event strong { font-family:Georgia,"Times New Roman",serif; font-size:1.08rem; }
+.member-upcoming-event small { color:var(--muted); line-height:1.35; }
+.member-upcoming-empty { display:grid; gap:5px; grid-column:1/-1; padding:15px; border-radius:15px; background:#f4f0e4; color:var(--muted); }
+.member-upcoming-section > button { margin-top:12px; border:0; background:transparent; color:var(--green); font-weight:900; }
+.member-event-filters { flex-wrap:wrap; }
+.event-contact-line:empty { display:none; }
+
+.private-message-warning {
+  display:grid;
+  gap:4px;
+  margin:0 0 14px;
+  padding:13px 15px;
+  border:1px solid rgba(181,116,0,.3);
+  border-radius:15px;
+  background:#fff7d9;
+  color:#583e05;
+  line-height:1.4;
+}
+
+.place-detail-line { color:var(--muted); font-size:.82rem; }
+.course-card-actions button { display:inline-flex; align-items:center; min-height:38px; padding:0 13px; border:1px solid #487f45; border-radius:999px; background:#fff; color:#285c32; font-weight:850; }
+.place-map-modal[hidden] { display:none !important; }
+.place-map-modal { position:fixed; inset:0; z-index:5000; display:grid; place-items:center; padding:18px; }
+.place-map-backdrop { position:absolute; inset:0; border:0; background:rgba(5,22,25,.72); }
+.place-map-dialog { position:relative; z-index:1; display:grid; gap:10px; width:min(720px,100%); padding:18px; border-radius:22px; background:#fffdf7; box-shadow:0 28px 80px rgba(0,0,0,.28); }
+.place-map-close { position:absolute; top:10px; right:12px; width:40px; height:40px; border:0; border-radius:50%; background:#0d4739; color:#fff; font-size:1.6rem; }
+.place-map-dialog h3 { margin:0; padding-right:45px; font-family:Georgia,"Times New Roman",serif; color:var(--navy); }
+.place-map-dialog p { margin:0; padding-right:45px; color:var(--muted); }
+.place-map-dialog iframe { width:100%; height:min(54vh,430px); border:1px solid rgba(13,71,57,.16); border-radius:15px; }
+.place-map-dialog > a { justify-self:start; color:var(--green); font-weight:900; }
+body.modal-open { overflow:hidden; }
+
+@media (max-width:620px) {
+  .member-interest-picker,
+  .member-upcoming-events { grid-template-columns:1fr; }
+  .member-sport-switch { grid-template-columns:repeat(3,minmax(0,1fr)); }
+  .member-sport-switch button { padding-inline:8px; font-size:.78rem; }
+  .place-map-modal { padding:10px; }
 }
 
 /* Radius search and simplified member navigation */

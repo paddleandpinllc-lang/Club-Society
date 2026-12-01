@@ -4,7 +4,7 @@ const INTEGRATION_CONFIG_KEY = "clubSociety.integrationConfig.v1";
 const PADDLE_PINT_SYNC_CONFIG_KEY = "clubSociety.paddlePintSync.v1";
 const PADDLE_PINT_ENDPOINT_URL = "https://clubsociety.app/api/paddle-pint";
 const APP_VERSION = document.querySelector('meta[name="app-version"]')?.content || "local-dev";
-const STORAGE_SCHEMA_VERSION = 2;
+const STORAGE_SCHEMA_VERSION = 3;
 const currentHost = window.location.hostname.toLowerCase();
 const MEMBER_APP_HOSTS = new Set(["clubsociety.app", "www.clubsociety.app", "club-society.pages.dev"]);
 const LOCAL_DASHBOARD_HOSTS = new Set(["", "localhost", "127.0.0.1", "0.0.0.0", "::1"]);
@@ -92,6 +92,7 @@ let memberCloudSyncTimer = 0;
 let suppressMemberCloudSync = false;
 let memberHostRefreshBusy = false;
 let societySportContext = "pickleball";
+const placeMapLookup = new Map();
 const GOLF_SOCIETY_TABS = new Set(["golfFindGame", "golfPostTee", "golfCreateGroup", "golfLessons", "golfCourses", "golfTournament", "golfMessages"]);
 const PICKLEBALL_SOCIETY_TABS = new Set(["games", "courts", "memberHost", "partners", "host", "pickleballLessons"]);
 const els = {
@@ -114,6 +115,8 @@ const els = {
   memberDiscoveryRadius: document.querySelector("#memberDiscoveryRadius"),
   memberDiscoveryNote: document.querySelector("#memberDiscoveryNote"),
   memberDiscoveryList: document.querySelector("#memberDiscoveryList"),
+  memberPreferenceSummary: document.querySelector("#memberPreferenceSummary"),
+  memberUpcomingEvents: document.querySelector("#memberUpcomingEvents"),
   memberEventList: document.querySelector("#memberEventList"),
   societyFavoriteCount: document.querySelector("#societyFavoriteCount"),
   societyFriendCount: document.querySelector("#societyFriendCount"),
@@ -167,6 +170,11 @@ const els = {
   useCurrentGolfLocation: document.querySelector("#useCurrentGolfLocation"),
   golfZipSearchForm: document.querySelector("#golfZipSearchForm"),
   golfCourseZip: document.querySelector("#golfCourseZip"),
+  placeMapModal: document.querySelector("#placeMapModal"),
+  placeMapFrame: document.querySelector("#placeMapFrame"),
+  placeMapTitle: document.querySelector("#placeMapTitle"),
+  placeMapDetails: document.querySelector("#placeMapDetails"),
+  placeMapExternal: document.querySelector("#placeMapExternal"),
   lessonForms: document.querySelectorAll("[data-lesson-form]"),
   adminForm: document.querySelector("#adminForm"),
   profileForm: document.querySelector("#profileForm"),
@@ -392,12 +400,14 @@ function loadState() {
     memberActivityRadius: "25",
     memberGroups: [],
     memberLessons: [],
-    memberHomeSport: "pickleball",
+    memberHomeSport: "both",
     memberHomeZip: "",
     memberHomeNationwide: false,
     memberSearchRadius: "25",
+    memberSearchCustomized: false,
     activeSocietyTab: "home",
     memberEvents: [],
+    memberEventFilter: "all",
     golfProfile: {},
     golfTeeTimes: [],
     golfGroups: [],
@@ -468,9 +478,13 @@ function normalizeState(data) {
     waiverSignedAt: profile.waiverSignedAt || "",
     waiverSource: profile.waiverSource || "",
     waiverAgreementText: profile.waiverAgreementText || "",
+    ...profile,
     discoverable: profile.discoverable === true,
     gender: profile.gender || "",
-    ...profile,
+    username: profile.username || "",
+    useUsername: profile.useUsername === true,
+    interests: Array.isArray(profile.interests) ? profile.interests : [],
+    searchRadius: ["10", "25", "50", "100", "250"].includes(String(profile.searchRadius)) ? String(profile.searchRadius) : "25",
   }));
   data.memberDirectory = (data.memberDirectory || []).filter((profile) => profile && typeof profile === "object");
   data.memberDirectoryUpdatedAt = data.memberDirectoryUpdatedAt || "";
@@ -479,12 +493,14 @@ function normalizeState(data) {
   data.memberActivityRadius = String(data.memberActivityRadius || "25");
   data.memberGroups = (data.memberGroups || []).filter((item) => item && typeof item === "object");
   data.memberLessons = (data.memberLessons || []).filter((item) => item && typeof item === "object");
-  data.memberHomeSport = data.memberHomeSport === "golf" ? "golf" : "pickleball";
+  data.memberHomeSport = ["pickleball", "golf", "both"].includes(data.memberHomeSport) ? data.memberHomeSport : "both";
   data.memberHomeZip = /^\d{5}$/.test(String(data.memberHomeZip || "")) ? String(data.memberHomeZip) : "";
   data.memberHomeNationwide = data.memberHomeNationwide === true;
   data.memberSearchRadius = ["10", "25", "50", "100", "250", "nationwide"].includes(String(data.memberSearchRadius)) ? String(data.memberSearchRadius) : "25";
+  data.memberSearchCustomized = data.memberSearchCustomized === true;
   data.activeSocietyTab = data.activeSocietyTab || "home";
   data.memberEvents = (data.memberEvents || []).filter((item) => item && typeof item === "object");
+  data.memberEventFilter = ["all", "charity", "non-charity", "tournament", "social"].includes(data.memberEventFilter) ? data.memberEventFilter : "all";
   data.players = (data.players || []).map((player) => ({
     waiverSignedAt: "",
     waiverSource: "",
@@ -583,6 +599,8 @@ function memberSignupSnapshot(profile) {
       id: profile.id,
       firstName: profile.firstName,
       lastName: profile.lastName,
+      username: profile.username || "",
+      useUsername: profile.useUsername === true,
       email: profile.email,
       phone: profile.phone,
       gender: profile.gender || "",
@@ -602,6 +620,8 @@ function memberSignupSnapshot(profile) {
       state: profile.state,
       zip: profile.zip,
       preferredSport: profile.preferredSport,
+      interests: profile.interests || [],
+      searchRadius: profile.searchRadius || "25",
       pickleballLevel: profile.pickleballLevel,
       handicap: profile.handicap,
       discoverable: profile.discoverable,
@@ -1217,6 +1237,10 @@ function upsertSocietyProfileFromCompletion(member) {
     state: member.state || existing?.state || "GA",
     zip: member.zip || existing?.zip || "30677",
     preferredSport: member.sport || existing?.preferredSport || "both",
+    username: existing?.username || "",
+    useUsername: existing?.useUsername === true,
+    interests: existing?.interests || defaultMemberInterests(member.sport || existing?.preferredSport || "both"),
+    searchRadius: normalizeMemberRadius(existing?.searchRadius),
     sport: member.sport === "golf" ? "golf" : "pickleball",
     stayLoggedIn: true,
     source: "Email profile completion",
@@ -1280,7 +1304,13 @@ async function signInSocietyMember(email, password) {
       saveCloudMemberCredentials(normalizedEmail, result.syncToken);
       if (result.appState) mergeMemberCloudState(result.appState);
       state.societySessionEmail = normalizedEmail;
-      await refreshMemberDirectory(true);
+      const signedInProfile = currentSocietyProfile();
+      state.memberHomeSport = signedInProfile?.preferredSport || "both";
+      state.memberHomeZip = signedInProfile?.zip || "";
+      state.memberSearchRadius = normalizeMemberRadius(signedInProfile?.searchRadius);
+      state.memberHomeNationwide = false;
+      state.memberSearchCustomized = false;
+      await refreshMemberDirectory(true, state.memberHomeZip, state.memberSearchRadius);
       closeLessonApplications();
       saveState();
       updateSocietyHome();
@@ -1302,6 +1332,11 @@ async function signInSocietyMember(email, password) {
     return;
   }
   state.societySessionEmail = normalizedEmail;
+  state.memberHomeSport = profile.preferredSport || "both";
+  state.memberHomeZip = profile.zip || "";
+  state.memberSearchRadius = normalizeMemberRadius(profile.searchRadius);
+  state.memberHomeNationwide = false;
+  state.memberSearchCustomized = false;
   saveState();
   updateSocietyHome();
   showSocietyAccountMessage("Welcome back. Local sign-in is active on this device.", "success");
@@ -1322,10 +1357,16 @@ async function saveSocietyAccount(event) {
     await saveResetPassword();
     return;
   }
-  const data = Object.fromEntries(new FormData(els.societyAccountForm).entries());
+  const signupFormData = new FormData(els.societyAccountForm);
+  const data = Object.fromEntries(signupFormData.entries());
+  const signupInterests = signupFormData.getAll("interests").map(String);
   const passwordValidation = validateSocietyPassword(data.password, data.confirmPassword);
   if (!passwordValidation.ok) {
     showSocietyAccountMessage(passwordValidation.message, "error");
+    return;
+  }
+  if (data.useUsernameSignup === "on" && !String(data.username || "").trim()) {
+    showSocietyAccountMessage("Add a username or turn off the option to hide your real name.", "error");
     return;
   }
   if (!window.location.protocol.startsWith("http")) {
@@ -1348,6 +1389,8 @@ async function saveSocietyAccount(event) {
     id: existing?.id || newId(),
     firstName: titleCase(data.firstName),
     lastName: titleCase(data.lastName),
+    username: normalizeUsername(data.username),
+    useUsername: data.useUsernameSignup === "on",
     email: data.email.trim().toLowerCase(),
     phone: data.phone || existing?.phone || "",
     street: existing?.street || "",
@@ -1358,6 +1401,8 @@ async function saveSocietyAccount(event) {
     dateInterested: data.dateInterested === "on" || existing?.dateInterested === true,
     gender: data.gender || existing?.gender || "",
     preferredSport: data.sport || "both",
+    interests: signupInterests.length ? signupInterests : defaultMemberInterests(data.sport || "both"),
+    searchRadius: normalizeMemberRadius(data.searchRadius),
     passwordSet: true,
     pickleballLevel: data.pickleballLevel || existing?.pickleballLevel || "",
     handicap: data.handicap || existing?.handicap || "",
@@ -1377,6 +1422,11 @@ async function saveSocietyAccount(event) {
   if (existing) Object.assign(existing, profile);
   else state.profiles.unshift(profile);
   state.societySessionEmail = profile.email;
+  state.memberHomeSport = profile.preferredSport;
+  state.memberHomeZip = profile.zip;
+  state.memberSearchRadius = profile.searchRadius;
+  state.memberHomeNationwide = false;
+  state.memberSearchCustomized = false;
   saveState();
   renderProfiles();
   updateSocietyHome();
@@ -1495,10 +1545,30 @@ function handleSocietyAppClick(event) {
 
   const homeSportButton = event.target.closest("[data-home-sport]");
   if (homeSportButton) {
-    state.memberHomeSport = homeSportButton.dataset.homeSport === "golf" ? "golf" : "pickleball";
-    societySportContext = state.memberHomeSport;
+    state.memberHomeSport = ["pickleball", "golf", "both"].includes(homeSportButton.dataset.homeSport) ? homeSportButton.dataset.homeSport : "both";
+    if (state.memberHomeSport !== "both") societySportContext = state.memberHomeSport;
     saveState();
     renderMemberDiscovery();
+    renderMemberUpcomingEvents();
+    return;
+  }
+
+  const memberEventFilterButton = event.target.closest("[data-member-event-filter]");
+  if (memberEventFilterButton) {
+    state.memberEventFilter = memberEventFilterButton.dataset.memberEventFilter || "all";
+    saveState();
+    renderMemberEvents();
+    return;
+  }
+
+  const placeMapButton = event.target.closest("[data-place-map]");
+  if (placeMapButton) {
+    openPlaceMap(placeMapButton.dataset.placeMap);
+    return;
+  }
+
+  if (event.target.closest("[data-place-map-close]")) {
+    closePlaceMap();
     return;
   }
 
@@ -1513,12 +1583,12 @@ function handleSocietyAppClick(event) {
   }
 
   if (event.target.closest("[data-find-players]")) {
-    setSocietyTab(state.memberHomeSport === "golf" ? "golfFindGame" : "partners");
+    setSocietyTab(state.memberHomeSport === "golf" ? "golfFindGame" : state.memberHomeSport === "both" ? "connectPlayers" : "partners");
     return;
   }
 
   if (event.target.closest("[data-home-place]")) {
-    setSocietyTab(state.memberHomeSport === "golf" ? "golfCourses" : "courts");
+    setSocietyTab(state.memberHomeSport === "golf" ? "golfCourses" : state.memberHomeSport === "both" ? "placesMenu" : "courts");
     return;
   }
 
@@ -1830,7 +1900,7 @@ function initializeAuthPanels() {
 
 function setSocietyTab(tab) {
   if (["pickleballHome", "golfHome"].includes(tab)) tab = "home";
-  const protectedTabs = new Set(["findMenu", "postMenu", "memberEventCreate", "games", "courts", "pickleDate", "memberHost", "events", "partners", "connectPlayers", "clubGroups", "myGroups", "host", "pickleballLessons", "settings", "shop", "golfFindGame", "golfPostTee", "golfCreateGroup", "golfLessons", "golfCourses", "golfTournament", "golfMessages"]);
+  const protectedTabs = new Set(["findMenu", "placesMenu", "postMenu", "memberEventCreate", "games", "courts", "pickleDate", "memberHost", "events", "partners", "connectPlayers", "clubGroups", "myGroups", "host", "pickleballLessons", "settings", "shop", "golfFindGame", "golfPostTee", "golfCreateGroup", "golfLessons", "golfCourses", "golfTournament", "golfMessages"]);
   if (protectedTabs.has(tab) && !hasSocietyAccess()) {
     setSocietyTab("home");
     els.societyAccountMessage.textContent = "Sign in or Join to access";
@@ -1938,6 +2008,7 @@ async function applyMemberSearchScope(button) {
   state.memberHomeZip = /^\d{5}$/.test(zip) ? zip : (currentSocietyProfile()?.zip || "");
   state.memberSearchRadius = radius;
   state.memberHomeNationwide = radius === "nationwide";
+  state.memberSearchCustomized = true;
   if (els.memberDiscoveryZip) els.memberDiscoveryZip.value = state.memberHomeZip;
   if (els.memberDiscoveryRadius) els.memberDiscoveryRadius.value = radius;
   saveState();
@@ -1958,6 +2029,7 @@ function refreshScopedMemberData(force = false, callback = null) {
 
 function renderScopedMemberViews() {
   renderMemberDiscovery();
+  renderMemberUpcomingEvents();
   renderCasualMatches();
   renderSocietyFriends();
   renderClubGroups();
@@ -2016,6 +2088,39 @@ function currentSocietyProfile() {
     || null;
 }
 
+function normalizeMemberRadius(value) {
+  const radius = String(value || "25");
+  return ["10", "25", "50", "100", "250"].includes(radius) ? radius : "25";
+}
+
+function normalizeUsername(value) {
+  return String(value || "").trim().replace(/^@+/, "").replace(/\s+/g, " ").slice(0, 30);
+}
+
+function defaultMemberInterests(sport = "both") {
+  const interests = ["Social Meetups", "Tournaments"];
+  if (sport === "pickleball" || sport === "both") interests.unshift("Pickleball");
+  if (sport === "golf" || sport === "both") interests.unshift("Golf");
+  return interests;
+}
+
+function memberSportLabel(sport) {
+  if (sport === "pickleball") return "Pickleball";
+  if (sport === "golf") return "Golf";
+  return "Golf + Pickleball";
+}
+
+function renderMemberPreferenceSummary(profile = currentSocietyProfile()) {
+  if (!els.memberPreferenceSummary) return;
+  const interests = profile?.interests?.length ? profile.interests : defaultMemberInterests(profile?.preferredSport || "both");
+  const publicName = publicMemberName(profile, "Club Society member");
+  els.memberPreferenceSummary.innerHTML = `
+    <div><span>Your preferences</span><strong>${escapeHtml(memberSportLabel(profile?.preferredSport || "both"))} within ${escapeHtml(normalizeMemberRadius(profile?.searchRadius))} miles of ${escapeHtml(profile?.zip || "your home ZIP")}</strong></div>
+    <div class="member-preference-chips">${interests.map((interest) => `<span>${escapeHtml(interest)}</span>`).join("")}</div>
+    <small>Other members see you as ${escapeHtml(publicName)}. Update these settings from your player profile.</small>
+  `;
+}
+
 function updateSocietyHome() {
   const hasAccess = hasSocietyAccess();
   document.querySelector(".society-phone-shell")?.classList.toggle("society-guest-mode", !hasAccess);
@@ -2025,15 +2130,21 @@ function updateSocietyHome() {
   document.querySelector(".society-bottom-nav")?.classList.toggle("active", hasAccess);
   if (!hasAccess) return;
   const profile = currentSocietyProfile();
+  if (!state.memberSearchCustomized && profile) {
+    state.memberHomeSport = ["pickleball", "golf", "both"].includes(profile.preferredSport) ? profile.preferredSport : "both";
+    state.memberHomeZip = profile.zip || "";
+    state.memberSearchRadius = normalizeMemberRadius(profile.searchRadius);
+    state.memberHomeNationwide = false;
+  }
   societySportContext = state.memberHomeSport === "golf" ? "golf" : "pickleball";
-  const name = profile ? `${profile.firstName || ""} ${profile.lastName || ""}`.trim() : "Society Member";
+  const name = publicMemberName(profile, "Society Member");
   els.societyMemberName.textContent = name || "Society Member";
   if (els.societyMemberFirstName) els.societyMemberFirstName.textContent = profile?.firstName || "member";
   if (els.societyMemberLocation) {
     els.societyMemberLocation.textContent = [profile?.city, profile?.state, profile?.zip].filter(Boolean).join(", ") || "Search any U.S. ZIP code";
   }
   els.societyMemberMeta.textContent = profile
-    ? `${profile.city || "Watkinsville"}, ${profile.state || "GA"} | ${profile.preferredSport || "Golf + Pickleball"}`
+    ? `${memberSportLabel(profile.preferredSport)} · ${normalizeMemberRadius(profile.searchRadius)} miles · ${(profile.interests || []).join(", ") || "Local play"}`
     : "Golf + Pickleball | 30677";
   if (!state.memberHomeZip && profile?.zip) state.memberHomeZip = profile.zip;
   if (els.memberDiscoveryZip) els.memberDiscoveryZip.value = state.memberHomeZip || "";
@@ -2045,10 +2156,15 @@ function updateSocietyHome() {
   updateSocietyAvatar(profile);
   renderSocietyFriends();
   renderProfileActivity();
+  renderMemberPreferenceSummary(profile);
   renderMemberDiscovery();
+  renderMemberUpcomingEvents();
   renderMemberSearchScopes();
   refreshScopedMemberData(false).then((updated) => {
-    if (updated) renderMemberDiscovery();
+    if (updated) {
+      renderMemberDiscovery();
+      renderMemberUpcomingEvents();
+    }
   });
 }
 
@@ -2064,6 +2180,7 @@ function searchMemberDiscovery(event) {
   state.memberHomeZip = /^\d{5}$/.test(zip) ? zip : (currentSocietyProfile()?.zip || "");
   state.memberSearchRadius = radius;
   state.memberHomeNationwide = radius === "nationwide";
+  state.memberSearchCustomized = true;
   saveState();
   if (els.memberDiscoveryNote) els.memberDiscoveryNote.textContent = radius === "nationwide" ? `Finding ${state.memberHomeSport} activity nationwide...` : `Finding ${state.memberHomeSport} activity within ${radius} miles of ${zip}...`;
   refreshMemberDirectory(true, radius === "nationwide" ? "" : zip, radius).then(() => renderMemberDiscovery());
@@ -2095,10 +2212,13 @@ function memberDiscoveryItems() {
   });
   const requestedZip = state.memberHomeNationwide ? "" : activeMemberSearchZip();
   const radius = Number(state.memberSearchRadius || 25);
+  const bothSports = state.memberHomeSport === "both";
   return [...byId.values()]
-    .filter((item) => item.sport === state.memberHomeSport || item.sport === "both")
+    .filter((item) => bothSports || item.sport === state.memberHomeSport || item.sport === "both")
     .filter((item) => !requestedZip || (Number.isFinite(Number(item.milesAway)) ? Number(item.milesAway) <= radius : String(item.zip || "") === requestedZip))
-    .sort((a, b) => (Number(a.milesAway ?? 9999) - Number(b.milesAway ?? 9999)) || String(b.createdAt || b.day || "").localeCompare(String(a.createdAt || a.day || "")))
+    .sort((a, b) => bothSports
+      ? String(b.createdAt || b.date || b.day || "").localeCompare(String(a.createdAt || a.date || a.day || ""))
+      : (Number(a.milesAway ?? 9999) - Number(b.milesAway ?? 9999)) || String(b.createdAt || b.day || "").localeCompare(String(a.createdAt || a.day || "")))
     .slice(0, 12);
 }
 
@@ -2110,19 +2230,22 @@ function isSampleActivity(item) {
 
 function renderMemberDiscovery() {
   if (!els.memberDiscoveryList) return;
-  const sport = state.memberHomeSport === "golf" ? "golf" : "pickleball";
+  const sport = ["pickleball", "golf", "both"].includes(state.memberHomeSport) ? state.memberHomeSport : "both";
   document.querySelectorAll("[data-home-sport]").forEach((button) => {
     button.classList.toggle("active", button.dataset.homeSport === sport);
   });
   const postButton = document.querySelector("[data-home-post]");
   if (postButton) postButton.innerHTML = "<span>+</span> Create a post";
   const place = state.memberHomeNationwide ? "nationwide" : `within ${state.memberSearchRadius || 25} miles of ${activeMemberSearchZip() || "your profile ZIP"}`;
-  if (els.memberDiscoveryNote) els.memberDiscoveryNote.textContent = `Showing ${sport} activity ${place}. Expand the distance anytime.`;
+  const sportLabel = sport === "both" ? "golf + pickleball" : sport;
+  if (els.memberDiscoveryNote) els.memberDiscoveryNote.textContent = `Showing ${sportLabel} activity ${place}. Expand the distance anytime.`;
   const items = memberDiscoveryItems();
   const placeholder = sport === "golf" ? "member-golf-placeholder.webp" : "member-pickleball-placeholder.webp";
-  const destination = sport === "golf" ? "golfFindGame" : "partners";
+  const destination = sport === "golf" ? "golfFindGame" : sport === "both" ? "connectPlayers" : "partners";
   els.memberDiscoveryList.innerHTML = items.length ? items.map((item) => {
-    const image = String(item.imageDataUrl || "").startsWith("data:image/") ? item.imageDataUrl : placeholder;
+    const itemSport = item.sport === "golf" ? "golf" : item.sport === "pickleball" ? "pickleball" : sport;
+    const itemPlaceholder = itemSport === "golf" ? "member-golf-placeholder.webp" : "member-pickleball-placeholder.webp";
+    const image = String(item.imageDataUrl || "").startsWith("data:image/") ? item.imageDataUrl : itemPlaceholder;
     const owner = item.ownerName ? `Posted by ${publicNameFromString(item.ownerName)}` : "Member post";
     const timing = [item.day || item.date, formatDisplayTime(item.time)].filter(Boolean).join(" · ") || "Schedule with the host";
     const distance = Number.isFinite(Number(item.milesAway)) ? `${Number(item.milesAway).toFixed(1)} miles away` : "";
@@ -2130,9 +2253,9 @@ function renderMemberDiscovery() {
     const cardDestination = item.type === "event" ? "events" : destination;
     return `
       <article class="member-discovery-card">
-        <div class="member-discovery-image" style="background-image:url('${escapeHtml(image)}')" role="img" aria-label="${escapeHtml(sport)} event image"></div>
+        <div class="member-discovery-image" style="background-image:url('${escapeHtml(image)}')" role="img" aria-label="${escapeHtml(itemSport)} event image"></div>
         <div class="member-discovery-content">
-          <span>${escapeHtml(sport)} · ${escapeHtml(owner)}</span>
+          <span>${escapeHtml(itemSport)} · ${escapeHtml(owner)}</span>
           <strong>${escapeHtml(item.title || item.course || "Open play")}</strong>
           <p>${escapeHtml(timing)}</p>
           <p>${escapeHtml(location || "Location shared by the host")}${item.spots ? ` · ${escapeHtml(item.spots)} open` : ""}</p>
@@ -2143,38 +2266,68 @@ function renderMemberDiscovery() {
     <article class="member-empty-state">
       <div class="member-empty-state-image" style="background-image:url('${placeholder}')" role="img" aria-label="${sport} placeholder image"></div>
       <div class="member-empty-state-copy">
-        <strong>No ${sport} posts here yet.</strong>
+        <strong>No ${sport === "both" ? "golf or pickleball" : sport} posts here yet.</strong>
         <p>Be the first member to post ${escapeHtml(state.memberHomeNationwide ? "in the nationwide feed" : `within ${state.memberSearchRadius || 25} miles of ${activeMemberSearchZip() || "this ZIP"}`)}.</p>
         <button data-home-post type="button">Create the first post</button>
       </div>
     </article>`;
 }
 
-function renderMemberEvents() {
-  if (!els.memberEventList) return;
+function memberEventItems({ applyFilter = true } = {}) {
   const localMemberEvents = state.memberEvents.map((item) => ({ ...item, name: item.title, venue: item.location }));
   const remoteMemberEvents = state.memberActivity.filter((item) => item.type === "event").map((item) => ({ ...item, name: item.title, venue: item.location }));
   const radius = Number(state.memberSearchRadius || 25);
   const requestedZip = state.memberHomeNationwide ? "" : activeMemberSearchZip();
+  const preferredSport = state.memberHomeSport || currentSocietyProfile()?.preferredSport || "both";
   const byId = new Map();
   [...state.events, ...localMemberEvents, ...remoteMemberEvents].forEach((item) => {
     if (!item?.id || item.published === false || String(item.ownerEmail || "").toLowerCase().endsWith("@example.com")) return;
     byId.set(item.id, { ...(byId.get(item.id) || {}), ...item });
   });
-  const events = [...byId.values()]
+  return [...byId.values()]
     .filter((item) => !requestedZip || (Number.isFinite(Number(item.milesAway)) ? Number(item.milesAway) <= radius : String(item.zip || "") === requestedZip))
+    .filter((item) => preferredSport === "both" || item.sport === preferredSport || item.sport === "both")
+    .filter((item) => {
+      if (!applyFilter || state.memberEventFilter === "all") return true;
+      if (state.memberEventFilter === "charity") return item.charityStatus === "charity" || /charity/i.test(item.category || item.format || "");
+      if (state.memberEventFilter === "non-charity") return item.charityStatus === "non-charity";
+      if (state.memberEventFilter === "tournament") return /tournament/i.test(item.category || item.format || "");
+      if (state.memberEventFilter === "social") return /social|meetup/i.test(item.category || item.format || "");
+      return true;
+    })
+    .filter((item) => !item.date || item.date >= new Date().toISOString().slice(0, 10))
     .sort((a, b) => String(a.date || "").localeCompare(String(b.date || "")));
+}
+
+function renderMemberEvents() {
+  if (!els.memberEventList) return;
+  document.querySelectorAll("[data-member-event-filter]").forEach((button) => {
+    button.classList.toggle("active", button.dataset.memberEventFilter === state.memberEventFilter);
+  });
+  const events = memberEventItems();
   els.memberEventList.innerHTML = events.length ? events.map((item) => `
-    <article class="society-list-card">
+    <article class="society-list-card member-event-card">
       <strong>${escapeHtml(item.name)}</strong>
-      <span>${escapeHtml(item.sport || "Club Society")} · ${escapeHtml(item.date || item.day || "Date announced by host")}${Number.isFinite(Number(item.milesAway)) ? ` · ${Number(item.milesAway).toFixed(1)} miles away` : ""}</span>
-      <p>${escapeHtml([item.venue, item.zip, item.format].filter(Boolean).join(" · ") || item.note || "Member event")}</p>
+      <span>${escapeHtml(item.sport || "Club Society")} · ${escapeHtml(item.date || item.day || "Date announced by host")}${item.time ? ` at ${escapeHtml(formatDisplayTime(item.time))}` : ""}${Number.isFinite(Number(item.milesAway)) ? ` · ${Number(item.milesAway).toFixed(1)} miles away` : ""}</span>
+      <p>${escapeHtml([item.venue, item.zip, item.category || item.format, item.charityStatus === "charity" ? "Charity event" : item.charityStatus === "non-charity" ? "Community event" : ""].filter(Boolean).join(" · ") || item.note || "Member event")}</p>
+      <p class="event-contact-line">${escapeHtml([item.cost ? `Cost: ${item.cost}` : "", item.contactName, item.contactEmail, item.contactPhone].filter(Boolean).join(" · "))}</p>
       <div class="society-post-actions">
-        <span>${escapeHtml(item.capacity ? `${item.capacity} spots` : "Member event")}</span>
+        ${item.website ? `<a href="${escapeHtml(item.website)}" target="_blank" rel="noopener">Event website</a>` : `<span>${escapeHtml(item.capacity ? `${item.capacity} spots` : "Member event")}</span>`}
         <button data-society-event-rsvp="${escapeHtml(item.id)}" type="button">RSVP</button>
         <button data-society-event-message="${escapeHtml(item.id)}" type="button">Message</button>
       </div>
     </article>`).join("") : `<div class="empty">No member events were found in this area. Expand the search distance or post the first event.</div>`;
+}
+
+function renderMemberUpcomingEvents() {
+  if (!els.memberUpcomingEvents) return;
+  const events = memberEventItems({ applyFilter: false }).slice(0, 4);
+  els.memberUpcomingEvents.innerHTML = events.length ? events.map((item) => `
+    <button class="member-upcoming-event" data-home-open="events" type="button">
+      <span>${escapeHtml(item.sport || "Club Society")}${item.charityStatus === "charity" ? " · Charity" : ""}</span>
+      <strong>${escapeHtml(item.name || item.title || "Community event")}</strong>
+      <small>${escapeHtml([item.date || item.day, formatDisplayTime(item.time), item.venue || item.location, Number.isFinite(Number(item.milesAway)) ? `${Number(item.milesAway).toFixed(1)} mi` : ""].filter(Boolean).join(" · "))}</small>
+    </button>`).join("") : `<article class="member-upcoming-empty"><strong>No upcoming events inside your radius yet.</strong><span>Post a verified event or expand your search distance.</span></article>`;
 }
 
 function fillSocietyProfileDrawer(profile) {
@@ -2182,11 +2335,19 @@ function fillSocietyProfileDrawer(profile) {
   const fields = els.societyProfileDrawer.elements;
   fields.firstName.value = profile?.firstName || "";
   fields.lastName.value = profile?.lastName || "";
+  fields.username.value = profile?.username || "";
+  fields.useUsername.checked = profile?.useUsername === true;
   fields.email.value = profile?.email || state.societySessionEmail || "";
   fields.phone.value = profile?.phone || "";
   fields.city.value = profile?.city || "Watkinsville";
   fields.state.value = profile?.state || "GA";
   fields.zip.value = profile?.zip || "30677";
+  fields.preferredSport.value = profile?.preferredSport || "both";
+  fields.searchRadius.value = normalizeMemberRadius(profile?.searchRadius);
+  const selectedInterests = new Set(profile?.interests || defaultMemberInterests(profile?.preferredSport || "both"));
+  els.societyProfileDrawer.querySelectorAll('input[name="interests"]').forEach((input) => {
+    input.checked = selectedInterests.has(input.value);
+  });
   fields.bio.value = profile?.bio || "";
   fields.allowMessages.checked = profile?.allowMessages !== false;
   fields.discoverable.checked = profile?.discoverable === true;
@@ -2230,9 +2391,15 @@ async function previewSocietyPhoto() {
 }
 
 async function saveSocietyProfileFromDrawer() {
-  const data = Object.fromEntries(new FormData(els.societyProfileDrawer).entries());
+  const profileFormData = new FormData(els.societyProfileDrawer);
+  const data = Object.fromEntries(profileFormData.entries());
+  const interests = profileFormData.getAll("interests").map(String);
   if (!data.email?.trim()) {
     els.societyAccountMessage.textContent = "Add an email before saving your profile.";
+    return;
+  }
+  if (data.useUsername === "on" && !String(data.username || "").trim()) {
+    showSocietyAccountMessage("Add a username or turn off the option to hide your real name.", "error");
     return;
   }
   let profile = currentSocietyProfile() || state.profiles.find((item) => item.email?.toLowerCase() === data.email.toLowerCase());
@@ -2250,25 +2417,38 @@ async function saveSocietyProfileFromDrawer() {
     id: profile?.id || newId(),
     firstName: titleCase(data.firstName || profile?.firstName || "Society"),
     lastName: titleCase(data.lastName || profile?.lastName || "Member"),
+    username: normalizeUsername(data.username),
+    useUsername: data.useUsername === "on",
     email: data.email.trim().toLowerCase(),
     phone: data.phone || "",
     city: data.city || "Watkinsville",
     state: data.state || "GA",
     zip: data.zip || "30677",
+    preferredSport: ["pickleball", "golf", "both"].includes(data.preferredSport) ? data.preferredSport : "both",
+    interests: interests.length ? interests : defaultMemberInterests(data.preferredSport || "both"),
+    searchRadius: normalizeMemberRadius(data.searchRadius),
     bio: data.bio || "",
     photoDataUrl,
     allowMessages: data.allowMessages === "on",
     discoverable: data.discoverable === "on",
     dateInterested: data.dateInterested === "on",
     stayLoggedIn: true,
-    preferredSport: profile?.preferredSport || "both",
-    sport: profile?.sport || "pickleball",
+    sport: data.preferredSport === "golf" ? "golf" : "pickleball",
     source: profile?.source || "Society profile",
     updatedAt: new Date().toISOString(),
   };
   if (profile) Object.assign(profile, nextProfile);
   else state.profiles.unshift(nextProfile);
   state.societySessionEmail = nextProfile.email;
+  state.memberHomeSport = nextProfile.preferredSport;
+  state.memberHomeZip = nextProfile.zip;
+  state.memberSearchRadius = nextProfile.searchRadius;
+  state.memberHomeNationwide = false;
+  state.memberSearchCustomized = false;
+  state.courtZip = nextProfile.zip;
+  state.courtDistance = nextProfile.searchRadius;
+  state.golfCourseZip = nextProfile.zip;
+  state.golfCourseDistance = nextProfile.searchRadius;
   try {
     saveState();
   } catch (error) {
@@ -2383,6 +2563,8 @@ function societyDirectoryCards() {
       photoDataUrl: profile.photoDataUrl || "",
       socialPlay: Boolean(profile.socialPlay),
       allowMessages: profile.allowMessages !== false,
+      interests: Array.isArray(profile.interests) ? profile.interests : [],
+      searchRadius: normalizeMemberRadius(profile.searchRadius),
       bio: profile.bio || "",
       email: profile.email || "",
       phone: profile.phone || "",
@@ -2553,6 +2735,10 @@ async function saveMemberEvent(event) {
   const data = Object.fromEntries(new FormData(els.memberEventForm).entries());
   const imageFile = data.eventImage;
   delete data.eventImage;
+  if (!isValidPublicUrl(data.website) || !isValidEmail(data.contactEmail) || !data.contactName?.trim() || !data.date || !data.location?.trim() || !data.cost?.trim()) {
+    showSocietyAccountMessage("Add a valid event website, contact name and email, date, location, and cost before publishing.", "error");
+    return;
+  }
   let imageDataUrl = "";
   try {
     imageDataUrl = await resizeEventPhoto(imageFile);
@@ -2567,14 +2753,25 @@ async function saveMemberEvent(event) {
     sport: String(data.sport || "both").toLowerCase(),
     imageDataUrl,
     published: true,
+    approvalStatus: "auto-approved",
     createdAt: new Date().toISOString(),
   });
   els.memberEventForm.reset();
   els.memberEventForm.elements.zip.value = currentSocietyProfile()?.zip || "";
   saveState();
   renderMemberEvents();
+  renderMemberUpcomingEvents();
   setSocietyTab("events");
   showSocietyAccountMessage(`${data.title} is now visible to members in the selected search area.`, "success");
+}
+
+function isValidPublicUrl(value) {
+  try {
+    const url = new URL(String(value || ""));
+    return ["http:", "https:"].includes(url.protocol);
+  } catch {
+    return false;
+  }
 }
 
 function renderQuickGames() {
@@ -2749,13 +2946,19 @@ function renderCourtResults() {
       || (filter === "club" ? court.access.toLowerCase().includes("club") || court.access.toLowerCase().includes("private") : text.includes(filter));
     return filterMatch && (!query || text.includes(query));
   });
+  courts.forEach((court) => placeMapLookup.set(`court:${court.id}`, { ...court, kind: "Pickleball court" }));
   els.courtDirectoryList.innerHTML = courts.map((court) => `
     <article class="society-court-card">
       <span>${escapeHtml(String(court.miles))} miles away | ${escapeHtml(court.city || "Nearby")} | ${escapeHtml(court.surface || "Court")} | ${escapeHtml(court.access || "Verify access")}</span>
       <strong>${escapeHtml(court.name)}</strong>
       <p>${escapeHtml(court.address || "Open in Maps for location details")}</p>
       <p>${escapeHtml(court.courts || "Pickleball courts")} - ${escapeHtml(court.note || "Confirm hours and access before traveling.")}</p>
-      <a class="course-map-link" href="${escapeHtml(placeMapUrl(court))}" target="_blank" rel="noopener">Open in Maps</a>
+      <p class="place-detail-line">Access: ${escapeHtml(court.membershipRequired ? "Membership required" : court.access || "Verify access")} · Cost: ${escapeHtml(court.cost || "Not published")}${court.phone ? ` · ${escapeHtml(court.phone)}` : ""}</p>
+      <div class="course-card-actions">
+        <button data-place-map="court:${escapeHtml(court.id)}" type="button">View map</button>
+        ${court.phone ? `<a href="tel:${escapeHtml(court.phone)}">Call facility</a>` : ""}
+        ${court.website ? `<a href="${escapeHtml(court.website)}" target="_blank" rel="noopener">Website</a>` : ""}
+      </div>
     </article>
   `).join("") || `<article class="society-list-card"><strong>No mapped courts were returned</strong><p>Increase your distance, try another ZIP, or open the live map search.</p>${state.courtFallbackUrl ? `<a class="course-map-link" href="${escapeHtml(state.courtFallbackUrl)}" target="_blank" rel="noopener">Search courts in Maps</a>` : ""}</article>`;
 }
@@ -2777,6 +2980,37 @@ function searchCourtsByZip(event) {
 function placeMapUrl(place) {
   const query = place.lat && place.lon ? `${place.lat},${place.lon}` : [place.name, place.address].filter(Boolean).join(" ");
   return `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(query)}`;
+}
+
+function openPlaceMap(key) {
+  const place = placeMapLookup.get(key);
+  if (!place || !els.placeMapModal) return;
+  const title = place.name || place.kind || "Location";
+  const details = [place.kind, place.address, place.phone, place.cost ? `Cost: ${place.cost}` : ""].filter(Boolean).join(" · ");
+  els.placeMapTitle.textContent = title;
+  els.placeMapDetails.textContent = details;
+  els.placeMapExternal.href = placeMapUrl(place);
+  els.placeMapFrame.src = osmEmbedUrl(place);
+  els.placeMapModal.hidden = false;
+  els.placeMapModal.setAttribute("aria-hidden", "false");
+  document.body.classList.add("modal-open");
+}
+
+function closePlaceMap() {
+  if (!els.placeMapModal) return;
+  els.placeMapModal.hidden = true;
+  els.placeMapModal.setAttribute("aria-hidden", "true");
+  els.placeMapFrame.src = "about:blank";
+  document.body.classList.remove("modal-open");
+}
+
+function osmEmbedUrl(place) {
+  const lat = Number(place.lat);
+  const lon = Number(place.lon);
+  if (!Number.isFinite(lat) || !Number.isFinite(lon)) return "about:blank";
+  const offset = 0.012;
+  const bbox = [lon - offset, lat - offset, lon + offset, lat + offset].join(",");
+  return `https://www.openstreetmap.org/export/embed.html?bbox=${encodeURIComponent(bbox)}&layer=mapnik&marker=${encodeURIComponent(`${lat},${lon}`)}`;
 }
 
 async function savePickleDateProfile(event) {
@@ -3366,6 +3600,8 @@ function initials(name) {
 
 function publicMemberName(profile, fallback = "Club Society member") {
   if (!profile) return fallback;
+  const username = normalizeUsername(profile.username);
+  if (profile.useUsername === true && username) return `@${username}`;
   const firstName = String(profile.firstName || "").trim().split(/\s+/)[0] || "";
   const lastName = String(profile.lastName || "").trim();
   const lastInitial = lastName ? `${lastName[0].toUpperCase()}.` : "";
@@ -3515,15 +3751,17 @@ async function renderGolfCourses() {
     const result = await response.json();
     if (!response.ok || !result.ok) throw new Error(result.error || "Course search is unavailable.");
     els.golfCourseLocation.textContent = `Near ${result.locationLabel || label}`;
-    els.golfCourseList.innerHTML = result.courses.length ? result.courses.map((course) => `
+    result.courses.forEach((course, index) => placeMapLookup.set(`course:${index}:${course.name}`, { ...course, kind: "Golf course" }));
+    els.golfCourseList.innerHTML = result.courses.length ? result.courses.map((course, index) => `
       <article class="society-list-card">
         <strong>${escapeHtml(course.name)}</strong>
         <span>${course.miles} miles away | ${escapeHtml(course.access)}</span>
         <p>${escapeHtml(course.address || "Course details available from the course.")}</p>
+        <p class="place-detail-line">Membership: ${escapeHtml(course.membershipRequired ? "Required" : "Not listed as required")} · Cost: ${escapeHtml(course.cost || "Not published")}${course.phone ? ` · Pro shop: ${escapeHtml(course.phone)}` : ""}</p>
         <div class="course-card-actions">
-          <a class="course-map-link" href="${escapeHtml(golfCourseMapUrl(course))}" target="_blank" rel="noopener">Open in Maps</a>
+          <button data-place-map="course:${index}:${escapeHtml(course.name)}" type="button">View map</button>
           ${course.website ? `<a href="${escapeHtml(course.website)}" target="_blank" rel="noopener">Course Website</a>` : ""}
-          ${course.bookingUrl && course.access !== "Private" ? `<a class="primary" href="${escapeHtml(course.bookingUrl)}" target="_blank" rel="noopener">View Tee Times</a>` : `<span>${course.access === "Private" ? "Member access only" : "Call course for tee times"}</span>`}
+          ${course.bookingUrl && course.access !== "Private" ? `<a class="primary" href="${escapeHtml(course.bookingUrl)}" target="_blank" rel="noopener">View Tee Times</a>` : course.phone ? `<a class="primary" href="tel:${escapeHtml(course.phone)}">Call Pro Shop</a>` : `<span>${course.access === "Private" ? "Member access only" : "Booking details not published"}</span>`}
         </div>
       </article>
     `).join("") : `<div class="empty">No mapped golf courses were found inside ${distance} miles. Try a wider distance.</div>`;
@@ -3633,6 +3871,7 @@ function messageSuggestionCards() {
   const currentEmail = (profile?.email || state.societySessionEmail || "").toLowerCase();
   const profileCards = societyDirectoryCards()
     .filter((item) => item.email?.toLowerCase() !== currentEmail)
+    .filter((item) => !Number.isFinite(Number(item.milesAway)) || Number(item.milesAway) <= Number(normalizeMemberRadius(profile?.searchRadius)))
     .map((item) => ({
       id: item.id,
       name: item.name,

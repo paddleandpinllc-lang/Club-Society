@@ -1,7 +1,7 @@
 export async function onRequestGet({ request }) {
   const url = new URL(request.url);
   const zip = String(url.searchParams.get("zip") || "").trim();
-  const miles = Math.min(100, Math.max(5, Number(url.searchParams.get("miles")) || 25));
+  const miles = Math.min(250, Math.max(5, Number(url.searchParams.get("miles")) || 25));
   if (!/^\d{5}$/.test(zip)) return Response.json({ ok: false, error: "Enter a valid five-digit U.S. ZIP code." }, { status: 400 });
 
   try {
@@ -39,6 +39,9 @@ export async function onRequestGet({ request }) {
       const city = tags["addr:city"] || tags["addr:town"] || tags["addr:village"] || place["place name"] || "Nearby";
       const address = [tags["addr:housenumber"], tags["addr:street"], tags["addr:city"], tags["addr:state"], tags["addr:postcode"]].filter(Boolean).join(" ");
       const courtCount = tags.courts || tags.capacity || tags.count || "Pickleball courts";
+      const phone = String(tags.phone || tags["contact:phone"] || "").trim();
+      const website = safeUrl(tags.website || tags["contact:website"]);
+      const cost = String(tags.charge || tags.fee || tags["fee:amount"] || "").trim();
       return {
         id: `${item.type}-${item.id}`,
         name,
@@ -47,6 +50,11 @@ export async function onRequestGet({ request }) {
         access,
         surface,
         courts: String(courtCount),
+        phone,
+        website,
+        cost: cost || (tags.fee === "no" ? "Free" : "Not published"),
+        membershipRequired: ["private", "members"].includes(accessTag),
+        openingHours: String(tags.opening_hours || "").trim(),
         note: tags.opening_hours ? `Hours: ${tags.opening_hours}` : "Confirm hours and access before traveling.",
         miles: Number(haversine(lat, lon, courtLat, courtLon).toFixed(1)),
         lat: courtLat,
@@ -63,25 +71,35 @@ export async function onRequestGet({ request }) {
   }
 }
 
+function safeUrl(value) {
+  try {
+    const url = new URL(String(value || ""));
+    return ["http:", "https:"].includes(url.protocol) ? url.toString() : "";
+  } catch {
+    return "";
+  }
+}
+
 async function fetchOverpass(query) {
   const endpoints = [
     "https://overpass-api.de/api/interpreter",
     "https://overpass.kumi.systems/api/interpreter",
+    "https://overpass.private.coffee/api/interpreter",
   ];
-  for (const endpoint of endpoints) {
-    try {
+  try {
+    return await Promise.any(endpoints.map(async (endpoint) => {
       const response = await fetch(endpoint, {
         method: "POST",
         headers: { "Content-Type": "application/x-www-form-urlencoded", "User-Agent": "ClubSociety/1.0 (clubsociety.app)" },
         body: `data=${encodeURIComponent(query)}`,
-        signal: AbortSignal.timeout(8000),
+        signal: AbortSignal.timeout(10000),
       });
-      if (response.ok) return await response.json();
-    } catch {
-      // Try the next public Overpass mirror.
-    }
+      if (!response.ok) throw new Error("Overpass unavailable");
+      return response.json();
+    }));
+  } catch {
+    return null;
   }
-  return null;
 }
 
 function haversine(aLat, aLon, bLat, bLon) {
