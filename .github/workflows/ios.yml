@@ -74,8 +74,8 @@ jobs:
       - name: Sign for App Store Connect and upload
         env:
           ASC_PRIVATE_KEY: ${{ secrets.ASC_PRIVATE_KEY }}
-          ASC_KEY_ID: ${{ vars.ASC_KEY_ID }}
-          ASC_ISSUER_ID: ${{ vars.ASC_ISSUER_ID }}
+          ASC_KEY_ID: ${{ secrets.ASC_KEY_ID }}
+          ASC_ISSUER_ID: ${{ secrets.ASC_ISSUER_ID }}
         run: |
           : "${ASC_PRIVATE_KEY:?App Store Connect signing key is missing}"
           : "${ASC_KEY_ID:?App Store Connect key ID is missing}"
