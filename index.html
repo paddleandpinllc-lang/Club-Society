@@ -4,12 +4,12 @@
     <meta charset="utf-8">
     <meta name="viewport" content="width=device-width, initial-scale=1">
     <meta name="theme-color" content="#0b2231">
-    <meta name="app-version" content="2026-12-02-member-shop-1">
+    <meta name="app-version" content="2026-12-02-member-shop-2">
     <title>Club Society</title>
-    <link rel="icon" type="image/png" sizes="32x32" href="/favicon-32.png?v=2026-12-02-member-shop-1">
-    <link rel="apple-touch-icon" href="/apple-touch-icon.png?v=2026-12-02-member-shop-1">
-    <link rel="apple-touch-icon" sizes="180x180" href="/apple-touch-icon.png?v=2026-12-02-member-shop-1">
-    <link rel="manifest" href="/manifest.webmanifest?v=2026-12-02-member-shop-1">
+    <link rel="icon" type="image/png" sizes="32x32" href="/favicon-32.png?v=2026-12-02-member-shop-2">
+    <link rel="apple-touch-icon" href="/apple-touch-icon.png?v=2026-12-02-member-shop-2">
+    <link rel="apple-touch-icon" sizes="180x180" href="/apple-touch-icon.png?v=2026-12-02-member-shop-2">
+    <link rel="manifest" href="/manifest.webmanifest?v=2026-12-02-member-shop-2">
     <script>
       const localMemberPreviewHost = ["localhost", "127.0.0.1"].includes(window.location.hostname.toLowerCase()) && new URLSearchParams(window.location.search).has("member-preview");
       if (["clubsociety.app", "www.clubsociety.app", "club-society.pages.dev"].includes(window.location.hostname.toLowerCase()) || localMemberPreviewHost) {
@@ -24,9 +24,9 @@
       .member-host main > .view { display: none !important; }
       .member-host main > #societyApp { display: block !important; }
     </style>
-    <link rel="stylesheet" href="styles.css?v=2026-12-02-member-shop-1">
+    <link rel="stylesheet" href="styles.css?v=2026-12-02-member-shop-2">
     <link rel="stylesheet" href="/policies.css">
-    <link rel="stylesheet" href="/member-safety.css?v=2026-12-02-member-shop-1">
+    <link rel="stylesheet" href="/member-safety.css?v=2026-12-02-member-shop-2">
   </head>
   <body>
     <aside class="sidebar">
@@ -1095,40 +1095,6 @@
               </section>
             </div>
 
-            <div class="society-tab" data-society-panel="shop">
-              <section class="member-shop-page">
-                <button class="society-back-button" data-society-tab="home" type="button">Home</button>
-                <div class="member-shop-hero">
-                  <span>Club Society × Paddle + Pin</span>
-                  <h3>Welcome to the club.</h3>
-                  <p>Your people. Your game. Your member perks. Make yourself at home, Club Society member.</p>
-                  <div class="member-shop-discount"><strong>Your member discount applies automatically at checkout.</strong><p>Shop through the link below. No code to enter.</p></div>
-                  <a class="member-shop-button" href="https://www.paddleandpin.com/discount/SOCIETY15?redirect=%2Fcollections%2Fall" target="_blank" rel="noopener">Shop Paddle + Pin</a>
-                </div>
-                <article class="member-founding-shirt" aria-labelledby="foundingShirtTitle">
-                  <div class="member-shirt-placeholder" role="img" aria-label="Founding member shirt image placeholder. Final shirt artwork coming soon.">
-                    <svg viewBox="0 0 240 260" aria-hidden="true" focusable="false"><path d="M76 32 30 52 8 104l42 18 17-32v142h106V90l17 32 42-18-22-52-46-20c-10 30-78 30-88 0Z"/><path d="M94 36c4 18 48 18 52 0"/></svg>
-                    <span>Shirt image coming soon</span>
-                  </div>
-                  <div class="member-shirt-details">
-                    <p class="eyebrow">The founding member special</p>
-                    <h4 id="foundingShirtTitle">I'm a founding member.</h4>
-                    <p>You were here from the start. Wear your Club Society pride on and off the court or course.</p>
-                    <span class="member-shirt-fit">Unisex fit · Short sleeve or long sleeve</span>
-                    <fieldset class="member-shirt-options">
-                      <legend>Choose your sleeve</legend>
-                      <label><input type="radio" name="foundingSleeve" value="short" checked><span>Short sleeve<strong>$15</strong></span></label>
-                      <label><input type="radio" name="foundingSleeve" value="long"><span>Long sleeve<strong>$18</strong></span></label>
-                    </fieldset>
-                    <p class="member-shirt-price" id="foundingShirtPrice" aria-live="polite">$15 <span>Short sleeve · Unisex fit</span></p>
-                    <!-- Replace each empty URL with its published Shopify product/variant link when ready. -->
-                    <a id="foundingShirtBuy" class="member-shop-button" data-short-url="" data-long-url="" aria-disabled="true" aria-describedby="foundingShirtAvailability">Shirt coming soon</a>
-                    <p class="member-shirt-availability" id="foundingShirtAvailability">Your founding member tee is on the way. Purchase options will open here when it launches.</p>
-                  </div>
-                </article>
-              </section>
-            </div>
-
             <dialog class="member-safety-dialog" id="memberPostEditor" aria-labelledby="memberPostEditorTitle">
               <h3 id="memberPostEditorTitle">Edit post</h3>
               <div id="memberPostEditorFields"></div>
@@ -1202,7 +1168,7 @@
               <button data-society-tab="findMenu" type="button">Find</button>
               <button data-society-tab="postMenu" type="button">Post</button>
               <button data-society-tab="events" type="button">Events</button>
-              <button data-society-tab="shop" type="button">Shop</button>
+              <a class="member-store-link" href="https://www.paddleandpin.com/discount/SOCIETY15?redirect=%2Fpages%2Fclubsocietyapp" target="_blank" rel="noopener">Shop</a>
             </nav>
           </div>
         </section>
@@ -2005,7 +1971,7 @@
       </section>
     </div>
 
-    <script src="app.js?v=2026-12-02-member-shop-1"></script>
+    <script src="app.js?v=2026-12-02-member-shop-2"></script>
   </body>
 </html>
 
