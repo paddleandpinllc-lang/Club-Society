@@ -10,6 +10,12 @@ const appFilename = `app.${appHash}.js`;
 const staticFiles = [
   "index.html",
   "styles.css",
+  "policies.css",
+  "privacy.html",
+  "terms.html",
+  "community-guidelines.html",
+  "safety.html",
+  "contact.html",
   "app.js",
   "manifest.webmanifest",
   "sw.js",

@@ -1821,11 +1821,6 @@ function handleSocietyAppClick(event) {
     return;
   }
 
-  if (event.target.closest("[data-golf-tournament-contact]")) {
-    showSocietyAccountMessage("Club Society tournament hosting is coming soon. The contact destination will be added here when it is ready.", "notice");
-    return;
-  }
-
   const hostWinnerButton = event.target.closest("[data-member-host-winner]");
   if (hostWinnerButton) {
     const match = activeMemberHostDraft().matches.find((item) => item.id === hostWinnerButton.dataset.memberHostWinner);
@@ -1915,7 +1910,7 @@ function initializeAuthPanels() {
 
 function setSocietyTab(tab) {
   if (["pickleballHome", "golfHome"].includes(tab)) tab = "home";
-  const protectedTabs = new Set(["findMenu", "placesMenu", "postMenu", "memberEventCreate", "games", "courts", "pickleDate", "memberHost", "events", "partners", "connectPlayers", "clubGroups", "myGroups", "host", "pickleballLessons", "settings", "shop", "golfFindGame", "golfPostTee", "golfCreateGroup", "golfLessons", "golfCourses", "golfTournament", "golfMessages"]);
+  const protectedTabs = new Set(["findMenu", "placesMenu", "postMenu", "memberEventCreate", "games", "courts", "pickleDate", "memberHost", "events", "partners", "connectPlayers", "clubGroups", "myGroups", "host", "pickleballLessons", "shop", "golfFindGame", "golfPostTee", "golfCreateGroup", "golfLessons", "golfCourses", "golfTournament", "golfMessages"]);
   if (protectedTabs.has(tab) && !hasSocietyAccess()) {
     setSocietyTab("home");
     els.societyAccountMessage.textContent = "Sign in or Join to access";

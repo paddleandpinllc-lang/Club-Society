@@ -4,12 +4,12 @@
     <meta charset="utf-8">
     <meta name="viewport" content="width=device-width, initial-scale=1">
     <meta name="theme-color" content="#0b2231">
-    <meta name="app-version" content="2026-12-01-golf-search-parity-2">
+    <meta name="app-version" content="2026-12-02-policies-1">
     <title>Club Society</title>
-    <link rel="icon" type="image/png" sizes="32x32" href="/favicon-32.png?v=2026-12-01-golf-search-parity-2">
-    <link rel="apple-touch-icon" href="/apple-touch-icon.png?v=2026-12-01-golf-search-parity-2">
-    <link rel="apple-touch-icon" sizes="180x180" href="/apple-touch-icon.png?v=2026-12-01-golf-search-parity-2">
-    <link rel="manifest" href="/manifest.webmanifest?v=2026-12-01-golf-search-parity-2">
+    <link rel="icon" type="image/png" sizes="32x32" href="/favicon-32.png?v=2026-12-02-policies-1">
+    <link rel="apple-touch-icon" href="/apple-touch-icon.png?v=2026-12-02-policies-1">
+    <link rel="apple-touch-icon" sizes="180x180" href="/apple-touch-icon.png?v=2026-12-02-policies-1">
+    <link rel="manifest" href="/manifest.webmanifest?v=2026-12-02-policies-1">
     <script>
       const localMemberPreviewHost = ["localhost", "127.0.0.1"].includes(window.location.hostname.toLowerCase()) && new URLSearchParams(window.location.search).has("member-preview");
       if (["clubsociety.app", "www.clubsociety.app", "club-society.pages.dev"].includes(window.location.hostname.toLowerCase()) || localMemberPreviewHost) {
@@ -24,7 +24,8 @@
       .member-host main > .view { display: none !important; }
       .member-host main > #societyApp { display: block !important; }
     </style>
-    <link rel="stylesheet" href="styles.css?v=2026-12-01-golf-search-parity-2">
+    <link rel="stylesheet" href="styles.css?v=2026-12-02-policies-1">
+    <link rel="stylesheet" href="/policies.css">
   </head>
   <body>
     <aside class="sidebar">
@@ -184,7 +185,7 @@
                 <img src="club-society-mark.svg" alt="">
                 <div>
                   <strong>Club Society</strong>
-                  <span>Connect. Play. Socialize.</span>
+                  <span class="society-brand-credit">by Paddle + Pin</span>
                 </div>
               </div>
               <button class="society-icon-button society-menu-button" data-society-tab="settings" type="button" aria-label="Settings"><i></i><i></i><i></i></button>
@@ -301,8 +302,11 @@
                       <input name="dateInterested" type="checkbox">
                       <span><strong>Open to a sporting spark?</strong> I may be interested in meeting someone for a pickleball or golf date.</span>
                     </label>
+                    <label class="checkbox-line society-check signup-policy-consent">
+                      <input name="acceptPolicies" type="checkbox" required>
+                      <span>I agree to the <a href="/terms.html" target="_blank" rel="noopener">Terms of Use</a> and <a href="/community-guidelines.html" target="_blank" rel="noopener">Community Guidelines</a>. I have read the <a href="/privacy.html" target="_blank" rel="noopener">Privacy Policy</a>.</span>
+                    </label>
                     <button class="primary society-auth-submit" data-signup-submit type="submit">Create My Society Pass &rarr;</button>
-                    <p class="society-auth-trust">Real players. Local games. Your information stays within Club Society.</p>
                     <button class="society-auth-switch" data-auth-panel="signin" type="button">Already joined? Sign in instead</button>
                   </div>
                   <div class="auth-panel" data-auth-content="signin">
@@ -335,6 +339,13 @@
                   <p class="meta">After sign up, members receive a verification email with instructions on what to do next.</p>
                 </form>
                 <div id="societyAccountMessage" class="society-message"></div>
+                <nav class="society-policy-links" aria-label="Club Society policies">
+                  <a href="/privacy.html">Privacy Policy</a>
+                  <a href="/terms.html">Terms of Use</a>
+                  <a href="/community-guidelines.html">Community Guidelines</a>
+                  <a href="/safety.html">Safety Notice</a>
+                  <a href="/contact.html">Contact</a>
+                </nav>
               </section>
 
               <section class="society-member-dashboard" id="societyMemberDashboard">
@@ -556,6 +567,7 @@
                   </select>
                 </label>
                 <button class="primary member-post-continue" data-member-post-continue type="button">Continue</button>
+                <p class="composer-help"><a href="mailto:feedback@clubsociety.com">Having issues? Contact us</a></p>
               </section>
             </div>
 
@@ -565,6 +577,7 @@
                 <p class="eyebrow">New event</p>
                 <h3>Post an event or social</h3>
                 <form id="memberEventForm" class="society-form society-post-form">
+                  <p class="composer-help"><a href="mailto:feedback@clubsociety.com">Having issues? Contact us</a></p>
                   <input name="title" placeholder="Event name" required>
                   <div class="form-pair"><select name="sport"><option>Pickleball</option><option>Golf</option><option>Both</option></select><select name="category" required><option value="">Event type</option><option>Social Meetup</option><option>Tournament</option><option>Charity Event</option><option>Clinic / Lesson</option><option>League / Open Play</option><option>Other</option></select></div>
                   <div class="form-pair"><select name="charityStatus" required><option value="non-charity">Non-charity event</option><option value="charity">Charity event</option></select><input name="zip" inputmode="numeric" maxlength="5" pattern="[0-9]{5}" placeholder="ZIP code" required></div>
@@ -587,6 +600,7 @@
                 <h3>Post a last-minute game</h3>
                 <p class="section-copy">Create a quick game for today, tomorrow, or this weekend so other members can RSVP.</p>
                 <form id="quickGameForm" class="society-form society-post-form">
+                  <p class="composer-help"><a href="mailto:feedback@clubsociety.com">Having issues? Contact us</a></p>
                   <input name="title" placeholder="Game title, ex: Need 1 for doubles today" required>
                   <div class="form-pair">
                     <select name="day">
@@ -690,6 +704,7 @@
                   <button data-member-host-format="tournament" type="button">Tournament</button>
                 </div>
                 <form id="memberHostForm" class="society-form member-host-form">
+                  <p class="composer-help"><a href="mailto:feedback@clubsociety.com">Having issues? Contact us</a></p>
                   <input name="eventName" placeholder="Event name" required>
                   <input name="passcode" placeholder="Optional private passcode">
                   <div class="form-pair"><select name="playType"><option value="singles">Singles</option><option value="doubles">Doubles</option></select><input name="courts" type="number" min="1" value="2" placeholder="Courts"></div>
@@ -726,6 +741,7 @@
                   <button class="active" type="button">Create a Group</button>
                 </div>
                 <form id="clubGroupForm" class="society-form society-post-form">
+                  <p class="composer-help"><a href="mailto:feedback@clubsociety.com">Having issues? Contact us</a></p>
                   <input name="name" placeholder="Group name" required>
                   <div class="form-pair">
                     <select name="visibility">
@@ -778,6 +794,7 @@
                 <div id="pickleballLessonList" class="society-stack"></div>
                 <article class="lesson-offer-card"><span>For teaching pros and coaches</span><strong>Want to give pickleball lessons?</strong><p>Create an instructor profile so local players can find you.</p><button class="primary" data-offer-lessons="pickleball" type="button" aria-expanded="false">Sign Up to Give Lessons</button></article>
                 <form class="society-form lesson-listing-form" data-lesson-form="pickleball" hidden aria-hidden="true">
+                  <p class="composer-help"><a href="mailto:feedback@clubsociety.com">Having issues? Contact us</a></p>
                   <div class="lesson-signup-intro">
                     <span>Instructor registration</span>
                     <strong>Offer pickleball lessons</strong>
@@ -841,6 +858,7 @@
                   <button data-static-event-message="It's Just Mixer" type="button">I&rsquo;m Interested</button>
                 </article>
                 <form id="pickleDateProfileForm" class="society-form pickle-date-form">
+                  <p class="composer-help"><a href="mailto:feedback@clubsociety.com">Having issues? Contact us</a></p>
                   <div class="society-auth-heading"><span>One private opt-in profile</span><h3>Create or update your dating profile</h3><p>This single profile works for golf and pickleball. Your preferences control who appears.</p></div>
                   <div class="form-pair">
                     <label>My gender<select name="dateGender" required><option value="">Select</option><option>Woman</option><option>Man</option><option>Prefer not to say</option></select></label>
@@ -903,6 +921,7 @@
                 <p class="eyebrow">Post tee time</p>
                 <h3>Fill an open slot</h3>
                 <form id="golfTeeTimeForm" class="society-form">
+                  <p class="composer-help"><a href="mailto:feedback@clubsociety.com">Having issues? Contact us</a></p>
                   <input name="course" placeholder="Course" required>
                   <div class="form-pair">
                     <input name="date" type="date" required>
@@ -929,6 +948,7 @@
                 <p class="eyebrow">Create Group</p>
                 <h3>Build your golf circle</h3>
                 <form id="golfGroupForm" class="society-form">
+                  <p class="composer-help"><a href="mailto:feedback@clubsociety.com">Having issues? Contact us</a></p>
                   <input name="name" placeholder="Group name" required>
                   <select name="vibe">
                     <option>Casual foursome finder</option>
@@ -953,6 +973,7 @@
                 <div id="golfLessonList" class="society-stack"></div>
                 <article class="lesson-offer-card"><span>For golf pros and coaches</span><strong>Want to give golf lessons?</strong><p>Create an instructor profile so local golfers can find you.</p><button class="primary" data-offer-lessons="golf" type="button" aria-expanded="false">Sign Up to Give Lessons</button></article>
                 <form class="society-form lesson-listing-form" data-lesson-form="golf" hidden aria-hidden="true">
+                  <p class="composer-help"><a href="mailto:feedback@clubsociety.com">Having issues? Contact us</a></p>
                   <div class="lesson-signup-intro">
                     <span>Instructor registration</span>
                     <strong>Offer golf lessons</strong>
@@ -1005,7 +1026,7 @@
               <section class="society-section member-host-section">
                 <button class="society-back-button" data-society-tab="home" type="button">Home</button>
                 <div class="member-host-hero golf-tournament-hero"><span>Golf Tournament Hosting</span><h3>Bring the players. We&rsquo;ll help run the tournament.</h3><p>Club Society can help with registration, pairings, scoring, and event operations.</p></div>
-                <article class="charity-host-card"><span>Ready to plan?</span><strong>Contact Club Society</strong><p>Tell us about your golf tournament and the hosting support you need.</p><button data-golf-tournament-contact type="button">Contact Club Society</button><em>Destination site to be determined.</em></article>
+                <article class="charity-host-card"><span>Ready to plan?</span><strong>Contact Club Society</strong><p>Tell us about your golf tournament and the hosting support you need.</p><a href="mailto:feedback@clubsociety.com?subject=Club%20Society%20golf%20tournament">Email Club Society</a></article>
               </section>
             </div>
 
@@ -1014,8 +1035,9 @@
                 <button class="society-back-button" data-society-tab="home" type="button">Home</button>
                 <p class="eyebrow">Messages</p>
                 <h3>Member chat</h3>
-                <aside class="private-message-warning" role="note"><strong>Private-message safety</strong><span>Never share your home address, financial information, passwords, verification codes, or other sensitive personal information.</span></aside>
+                <aside class="private-message-warning" role="note"><strong>Private-message safety</strong><span>Never share your home address, financial information, passwords, verification codes, or other sensitive personal information. <a href="/safety.html" target="_blank" rel="noopener">Read the Safety Notice</a>.</span></aside>
                 <form id="golfMessageForm" class="society-form">
+                  <p class="composer-help"><a href="mailto:feedback@clubsociety.com">Having issues? Contact us</a></p>
                   <input name="to" list="memberSuggestionList" placeholder="To: start typing a member name" autocomplete="off" required>
                   <datalist id="memberSuggestionList"></datalist>
                   <textarea name="body" rows="3" placeholder="Can you make 4:10 at Lane Creek?" required></textarea>
@@ -1042,18 +1064,18 @@
               <section class="society-section">
                 <button class="society-back-button" data-society-tab="home" type="button">Home</button>
                 <p class="eyebrow">Settings + legal</p>
-                <h3>App settings</h3>
+                <h3>Settings and support</h3>
                 <div class="society-settings-list">
-                  <button type="button">Privacy Policy</button>
-                  <button type="button">Terms of Use</button>
-                  <button type="button">Community Guidelines</button>
-                  <button type="button">Liability Waiver</button>
-                  <button type="button">Location and Safety Notice</button>
++                  <a href="/privacy.html">Privacy Policy</a>
+                  <a href="/terms.html">Terms of Use</a>
+                  <a href="/community-guidelines.html">Community Guidelines</a>
+                  <a href="/safety.html">Location and Safety Notice</a>
+                  <a href="/contact.html">Contact Club Society</a>
                   <button data-logout type="button">Log Out</button>
                 </div>
                 <div class="society-legal-copy">
-                  <strong>Legal placeholders</strong>
-                  <p>Final policies should be reviewed by legal counsel before public launch. This section reserves space for privacy, terms, waiver, safety, content rules, and contact information.</p>
+                  <strong>Club Society by Paddle + Pin</strong>
+                  <p><a href="mailto:feedback@clubsociety.com">feedback@clubsociety.com</a></p>
                 </div>
               </section>
             </div>
@@ -1600,6 +1622,7 @@
                 <label>Location<input name="location" required></label>
                 <label>Skill / vibe<input name="skill" value="Social intermediate"></label>
                 <label class="full">Post<textarea name="body" rows="3" required></textarea></label>
+                <p class="full composer-help"><a href="mailto:feedback@clubsociety.com">Having issues? Contact us</a></p>
                 <button class="primary full" type="submit">Post Match Request</button>
               </form>
             </section>
@@ -1895,7 +1918,7 @@
       </section>
     </div>
 
-    <script src="app.js?v=2026-12-01-golf-search-parity-2"></script>
+    <script src="app.js?v=2026-12-02-policies-1"></script>
   </body>
 </html>
 

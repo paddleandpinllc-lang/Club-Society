@@ -1,0 +1,121 @@
+:root {
+  --policy-green: #123d32;
+  --policy-gold: #f5cf64;
+  --policy-paper: #f4efe4;
+}
+
+#societyApp .society-wordmark .society-brand-credit {
+  display: block;
+  color: var(--policy-green);
+  font-size: clamp(.75rem, 2.4vw, .9rem);
+  font-weight: 750;
+  text-transform: none;
+}
+
+.society-policy-links {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: .5rem 1rem;
+  padding: .75rem 0;
+}
+
+.society-policy-links a,
+.signup-policy-consent a,
+.composer-help a,
+.society-legal-copy a,
+.charity-host-card a {
+  color: var(--policy-green);
+  font-weight: 700;
+  text-decoration: underline;
+  text-underline-offset: .15em;
+}
+
+#societyApp .composer-help {
+  margin: 0;
+  font-size: .875rem;
+}
+
+#societyApp .society-settings-list > a {
+  display: flex;
+  align-items: center;
+  min-height: 54px;
+  padding: .75rem 1rem;
+  border-bottom: 1px solid var(--line);
+  color: var(--policy-green);
+  font-weight: 700;
+}
+
+#societyApp .society-guest-mode [data-logout] {
+  display: none;
+}
+
+.policy-page {
+  box-sizing: border-box;
+  max-width: 52rem;
+  margin: 0 auto;
+  padding: clamp(1rem, 4vw, 2.5rem);
+  color: var(--policy-green);
+  background: var(--policy-paper);
+  font-family: system-ui, sans-serif;
+  line-height: 1.65;
+}
+
+.policy-page a {
+  color: var(--policy-green);
+  text-underline-offset: .15em;
+}
+
+.policy-page a:focus-visible {
+  outline: 2px solid var(--policy-green);
+  outline-offset: 4px;
+}
+
+.policy-header {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: .75rem 1.5rem;
+  padding-bottom: 1rem;
+  border-bottom: 3px solid var(--policy-gold);
+}
+
+.policy-brand {
+  display: inline-flex;
+  gap: .65rem;
+  align-items: center;
+  text-decoration: none;
+  line-height: 1.25;
+}
+
+.policy-brand strong,
+.policy-content :is(h1, h2) {
+  font-family: Georgia, serif;
+}
+
+.policy-brand strong { font-size: 1.35rem; }
+.policy-brand small { display: block; }
+.policy-content h1 { margin: 1.5rem 0 .25rem; font-size: clamp(2rem, 6vw, 3rem); line-height: 1.15; }
+.policy-content h2 { margin: 0 0 .35rem; font-size: 1.5rem; line-height: 1.25; }
+.policy-content section { margin-block: 1.75rem; }
+.policy-content p, .policy-content ul { margin: .5rem 0; }
+.policy-content ul { padding-inline-start: 1.4rem; }
+.policy-content li + li { margin-top: .45rem; }
+.policy-content .policy-date { font-size: .875rem; }
+
+.policy-footer {
+  margin-top: 2rem;
+  padding-block: 1rem;
+  border-top: 1px solid #9aab9b;
+}
+
+.policy-footer nav {
+  display: flex;
+  flex-wrap: wrap;
+  gap: .75rem 1.2rem;
+}
+
+.policy-footer [aria-current="page"] {
+  font-weight: 750;
+}
