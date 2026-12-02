@@ -11,6 +11,9 @@ const staticFiles = [
   "index.html",
   "styles.css",
   "policies.css",
+  "member-safety.css",
+  "moderation.html",
+  "moderation.mjs",
   "privacy.html",
   "terms.html",
   "community-guidelines.html",
@@ -38,6 +41,8 @@ const versionedTextFiles = new Set(["index.html", "app.js", "sw.js"]);
 
 await rm(outputDir, { recursive: true, force: true });
 await mkdir(outputDir, { recursive: true });
+await mkdir(`${outputDir}/lib`, { recursive: true });
+await copyFile("lib/member-content.mjs", `${outputDir}/lib/member-content.mjs`);
 
 for (const file of staticFiles) {
   if (versionedTextFiles.has(file)) {

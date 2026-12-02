@@ -1,0 +1,41 @@
+.member-safety-status,
+.member-safety-settings,
+.member-safety-dialog {
+  color: #123d32;
+  background: #fffdf7;
+  border: 1px solid #c4d2c7;
+  border-radius: 14px;
+  padding: 1rem;
+}
+.member-safety-status {
+  width: min(42rem, calc(100% - 2rem));
+  margin: .75rem auto;
+}
+.member-safety-status[data-error],
+.safety-inline-status,
+.member-danger {
+  color: #8b211b;
+}
+.member-safety-dialog {
+  width: min(30rem, calc(100% - 2rem));
+  max-height: 85dvh;
+  overflow: auto;
+}
+.member-safety-dialog::backdrop { background: rgb(8 30 25 / 72%); }
+.member-safety-dialog form,
+.member-safety-dialog label {
+  display: grid;
+  gap: .55rem;
+}
+.member-safety-dialog h3,
+.member-safety-dialog p,
+.member-safety-settings h4 { margin: 0; }
+.member-safety-actions {
+  display: flex;
+  gap: .5rem;
+  flex-wrap: wrap;
+}
+.member-safety-settings { margin-top: .75rem; }
+.member-safety-dialog [hidden], .member-safety-status[hidden], .member-safety-settings[hidden],
+#societyApp .society-guest-mode [data-safety-member-only] { display: none; }
+.member-danger[type="submit"] { border-color: #8b211b; font-weight: 750; }

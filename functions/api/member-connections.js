@@ -1,27 +1,75 @@
-export async function onRequest({ request, env }) {
-  if (!env.DB) return Response.json({ ok:false, error:"Database unavailable" }, { status:500 });
-  if (request.method === "OPTIONS") return new Response(null, { status:204, headers:cors(request) });
-  if (request.method !== "POST") return Response.json({ ok:false, error:"Method not allowed" }, { status:405, headers:cors(request) });
-  const body = await request.json().catch(() => ({}));
-  await ensureTables(env.DB);
-  const me = await env.DB.prepare("SELECT email, first_name, last_name FROM club_members WHERE email=? AND sync_token=?").bind(clean(body.email), String(body.syncToken || "")).first();
-  if (!me) return Response.json({ ok:false, error:"Sign in again." }, { status:401, headers:cors(request) });
-  const target = clean(body.targetEmail);
-  if (body.action === "request") {
-    if (!target || target === me.email) return Response.json({ ok:false, error:"Choose another member." }, { status:400, headers:cors(request) });
-    await env.DB.prepare("INSERT INTO member_connections (requester_email,target_email,status,created_at,updated_at) VALUES (?,?, 'pending',CURRENT_TIMESTAMP,CURRENT_TIMESTAMP) ON CONFLICT(requester_email,target_email) DO UPDATE SET status='pending',updated_at=CURRENT_TIMESTAMP").bind(me.email,target).run();
-  } else if (["approve","decline"].includes(body.action)) {
-    await env.DB.prepare("UPDATE member_connections SET status=?,updated_at=CURRENT_TIMESTAMP WHERE requester_email=? AND target_email=?").bind(body.action === "approve" ? "approved" : "declined", target, me.email).run();
-  } else if (body.action === "remove") {
-    await env.DB.prepare("DELETE FROM member_connections WHERE (requester_email=? AND target_email=?) OR (requester_email=? AND target_email=?)").bind(me.email,target,target,me.email).run();
-  } else if (body.action === "block") {
-    await env.DB.prepare("INSERT OR IGNORE INTO member_blocks (blocker_email,blocked_email) VALUES (?,?)").bind(me.email,target).run();
-    await env.DB.prepare("DELETE FROM member_connections WHERE (requester_email=? AND target_email=?) OR (requester_email=? AND target_email=?)").bind(me.email,target,target,me.email).run();
-  }
-  const rows = await env.DB.prepare(`SELECT c.requester_email,c.target_email,c.status,m.first_name,m.last_name FROM member_connections c JOIN club_members m ON m.email=CASE WHEN c.requester_email=? THEN c.target_email ELSE c.requester_email END WHERE c.requester_email=? OR c.target_email=?`).bind(me.email,me.email,me.email).all();
-  return Response.json({ ok:true, connections:(rows.results||[]).map(row=>({ email:row.requester_email===me.email?row.target_email:row.requester_email, name:`${row.first_name||""} ${row.last_name||""}`.trim(), status:row.status, direction:row.target_email===me.email?"incoming":"outgoing" })) }, { headers:cors(request) });
-}
-function clean(v){return String(v||"").trim().toLowerCase().slice(0,320)}
-function cors(request){const origin=request.headers.get("Origin");return {"Access-Control-Allow-Origin":origin||"https://clubsociety.app","Access-Control-Allow-Methods":"POST,OPTIONS","Access-Control-Allow-Headers":"Content-Type",Vary:"Origin"}}
-async function ensureTables(db){await db.prepare("CREATE TABLE IF NOT EXISTS member_connections (requester_email TEXT NOT NULL,target_email TEXT NOT NULL,status TEXT NOT NULL DEFAULT 'pending',created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,PRIMARY KEY(requester_email,target_email))").run();await db.prepare("CREATE TABLE IF NOT EXISTS member_blocks (blocker_email TEXT NOT NULL,blocked_email TEXT NOT NULL,created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,PRIMARY KEY(blocker_email,blocked_email))").run();}
+import { authorizeMember, ensureSafetyTables, memberDisplayName, memberEmail } from "../../lib/member-safety.mjs";
 
+export async function onRequestPost({ request, env }) {
+  const body = await request.json().catch(() => null);
+  if (!body || !env.DB) return reply({ error: "Member connections are unavailable." }, body ? 503 : 400);
+  try {
+    const db = env.DB;
+    const member = await authorizeMember(db, body);
+    if (!member) return reply({ error: "Sign in again." }, 401);
+    await ensureSafetyTables(db);
+    const target = memberEmail(body.targetEmail);
+    const action = body.action || "list";
+    if (action !== "list" && (!target || target === member.email)) return reply({ error: "Choose another member." }, 400);
+    const eligiblePair = `SELECT 1 FROM club_members AS target, club_members AS viewer
+      WHERE target.email=? AND viewer.id=? AND viewer.sync_token=?
+      AND target.id NOT IN (SELECT target_id FROM member_hidden_content WHERE kind='member')
+      AND viewer.id NOT IN (SELECT target_id FROM member_hidden_content WHERE kind='member')
+      AND NOT EXISTS (SELECT 1 FROM member_blocks WHERE
+        (blocker_email=target.email AND blocked_email=viewer.email) OR (blocked_email=target.email AND blocker_email=viewer.email))`;
+    const removed = db.prepare(`DELETE FROM member_connections WHERE
+      (requester_email=? AND target_email=?) OR (requester_email=? AND target_email=?)`)
+      .bind(member.email, target, target, member.email);
+
+    if (action === "block") {
+      const applied = await db.batch([
+        db.prepare(`INSERT OR IGNORE INTO member_blocks (blocker_email,blocked_email)
+          SELECT ?,? WHERE EXISTS (SELECT 1 FROM club_members WHERE email=?) AND EXISTS (SELECT 1 FROM club_members WHERE id=? AND sync_token=?)`)
+          .bind(member.email, target, target, member.id, body.syncToken),
+        removed,
+        db.prepare("SELECT 1 FROM member_blocks WHERE blocker_email=? AND blocked_email=?").bind(member.email, target),
+      ]);
+      if (!applied[2].results.length) return reply({ error: "This member is unavailable." }, 404);
+    } else if (action === "unblock") {
+      await db.prepare("DELETE FROM member_blocks WHERE blocker_email=? AND blocked_email=?").bind(member.email, target).run();
+    } else if (action === "request") {
+      const result = await db.prepare(`INSERT INTO member_connections (requester_email,target_email)
+        SELECT ?,? WHERE EXISTS (${eligiblePair})
+        ON CONFLICT(requester_email,target_email) DO UPDATE SET status='pending',updated_at=CURRENT_TIMESTAMP
+        WHERE member_connections.status<>'approved'`)
+        .bind(member.email, target, target, member.id, body.syncToken).run();
+      if (!result.meta.changes && !await db.prepare(eligiblePair).bind(target, member.id, body.syncToken).first()) return reply({ error: "This member is unavailable for connections." }, 403);
+    } else if (action === "approve" || action === "decline") {
+      await db.prepare("UPDATE member_connections SET status=?,updated_at=CURRENT_TIMESTAMP WHERE requester_email=? AND target_email=? AND status='pending'")
+        .bind(action === "approve" ? "approved" : "declined", target, member.email).run();
+    } else if (action === "remove") {
+      await removed.run();
+    } else if (action !== "list") {
+      return reply({ error: "Unknown connection action." }, 400);
+    }
+    const rows = await db.batch([
+      db.prepare(`SELECT c.requester_email,c.target_email,c.status,m.first_name,m.last_name,m.email,m.app_state_json
+        FROM member_connections c JOIN club_members m ON m.email=CASE WHEN c.requester_email=? THEN c.target_email ELSE c.requester_email END
+        WHERE (c.requester_email=? OR c.target_email=?) AND NOT EXISTS (SELECT 1 FROM member_blocks b
+          WHERE (b.blocker_email=m.email AND b.blocked_email=?) OR (b.blocked_email=m.email AND b.blocker_email=?))`)
+        .bind(member.email, member.email, member.email, member.email, member.email),
+      db.prepare(`SELECT m.email,m.first_name,m.last_name,m.app_state_json FROM member_blocks b
+        JOIN club_members m ON m.email=b.blocked_email WHERE b.blocker_email=? ORDER BY b.created_at DESC`).bind(member.email),
+    ]);
+    return reply({
+      ok: true,
+      connections: rows[0].results.map((row) => ({
+        email: row.email, name: memberDisplayName(row), status: row.status,
+        direction: row.target_email === member.email ? "incoming" : "outgoing",
+      })),
+      blocked: rows[1].results.map((row) => ({ email: row.email, name: memberDisplayName(row) })),
+    });
+  } catch (error) {
+    console.error("Member connections failed", error?.name);
+    return reply({ error: "Member connections are temporarily unavailable." }, 503);
+  }
+}
+
+function reply(body, status = 200) {
+  return Response.json(body, { status, headers: { "Cache-Control": "no-store" } });
+}

@@ -1,0 +1,29 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <meta name="robots" content="noindex">
+    <link rel="stylesheet" href="/policies.css">
+    <link rel="stylesheet" href="/member-safety.css">
+    <title>Member Safety Review | Club Society</title>
+  </head>
+  <body class="policy-page">
+    <header class="policy-header"><a href="/">Club Society by Paddle + Pin</a></header>
+    <main class="policy-content">
+      <h1>Member safety review</h1>
+      <form id="moderationLogin">
+        <label>Moderator access key <input name="key" type="password" autocomplete="off" required></label>
+        <button type="submit">Open queue</button>
+      </form>
+      <p id="moderatorStatus" role="status"></p>
+      <div id="moderationQueue" hidden>
+        <button id="refreshQueue" type="button">Refresh queue</button>
+        <button id="closeQueue" type="button">Close queue</button>
+        <section><h2>Member reports</h2><div id="reportQueue"></div></section>
+        <section><h2>Images awaiting review</h2><div id="imageQueue"></div></section>
+      </div>
+    </main>
+    <script type="module" src="/moderation.mjs"></script>
+  </body>
+</html>

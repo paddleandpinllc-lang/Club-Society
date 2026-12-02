@@ -93,6 +93,16 @@ let memberCloudSyncTimer = 0;
 let suppressMemberCloudSync = false;
 let memberHostRefreshBusy = false;
 let societySportContext = "pickleball";
+let memberContentRules;
+let memberSafetyBlocks = [];
+let memberInbox = [];
+let memberReportTarget;
+let memberBlockTarget = "";
+let inboxRequest = 0;
+let messageRecipientEmail = "";
+if (isStandaloneLaunch) {
+  import(`/lib/member-content.mjs?v=${encodeURIComponent(APP_VERSION)}`).then((rules) => { memberContentRules = rules; }).catch(() => {});
+}
 const placeMapLookup = new Map();
 const GOLF_SOCIETY_TABS = new Set(["golfFindGame", "golfPostTee", "golfCreateGroup", "golfLessons", "golfCourses", "golfTournament", "golfMessages"]);
 const PICKLEBALL_SOCIETY_TABS = new Set(["games", "courts", "memberHost", "partners", "host", "pickleballLessons"]);
@@ -267,6 +277,26 @@ els.clubGroupForm.addEventListener("submit", saveClubGroup);
 els.quickGameForm.addEventListener("submit", saveQuickGame);
 els.memberEventForm?.addEventListener("submit", saveMemberEvent);
 els.memberDiscoveryForm?.addEventListener("submit", searchMemberDiscovery);
+document.querySelector("#memberReportForm")?.addEventListener("submit", submitMemberReport);
+document.querySelector("#deleteAccountForm")?.addEventListener("submit", deleteSocietyAccount);
+document.querySelector("#memberBlockForm")?.addEventListener("submit", (event) => {
+  event.preventDefault();
+  event.currentTarget.closest("dialog").close();
+  if (memberBlockTarget) changeMemberBlock(memberBlockTarget, true);
+  memberBlockTarget = "";
+});
+els.golfMessageForm.elements.to.addEventListener("input", () => { messageRecipientEmail = ""; });
+document.addEventListener("submit", (event) => {
+  if (!isStandaloneLaunch) return;
+  const form = event.target;
+  const composers = [els.societyAccountForm, els.societyProfileDrawer, els.casualMatchForm, els.quickGameForm,
+    els.memberEventForm, els.clubGroupForm, els.pickleDateProfileForm, els.memberHostForm,
+    els.golfTeeTimeForm, els.golfGroupForm, els.golfMessageForm];
+  if (!composers.includes(form) && !form.matches("[data-lesson-form]")) return;
+  if (checkMemberContent(Object.fromEntries(new FormData(form)), form)) return;
+  event.preventDefault();
+  event.stopImmediatePropagation();
+}, true);
 const placeDirectories = new Map();
 document.querySelectorAll("[data-place-directory]").forEach((panel) => {
   const golf = panel.dataset.placeDirectory === "golf";
@@ -380,7 +410,10 @@ initializeAuthPanels();
 applyLaunchMode();
 render();
 initProfileCompletionLink();
-window.setInterval(refreshMemberHostedEvent, 8000);
+window.setInterval(() => {
+  refreshMemberHostedEvent();
+  if (state.activeSocietyTab === "golfMessages" && document.visibilityState === "visible") refreshMemberInbox();
+}, 8000);
 
 function loadState() {
   const fallback = {
@@ -556,6 +589,13 @@ function normalizeState(data) {
   data.paddlePintImportedIds = data.paddlePintImportedIds || [];
   data.roundSettings = { selectedPlayerIds: [], teams: [], partnerTeams: [], teamMatchQueue: [], sequentialTeams: [], sequentialMatchesRemaining: 0, ...(data.roundSettings || {}) };
   data.selectedEventRosterId = data.selectedEventRosterId || "";
+  if (data.storageMeta?.appVersion !== APP_VERSION) {
+    data.memberDirectory = [];
+    data.memberActivity = [];
+    data.memberGroups = [];
+    data.memberLessons = [];
+    data.memberDirectoryUpdatedAt = "";
+  }
   data.storageMeta = {
     schemaVersion: STORAGE_SCHEMA_VERSION,
     appVersion: APP_VERSION,
@@ -600,6 +640,8 @@ function memberCloudSnapshot() {
   MEMBER_SYNC_KEYS.forEach((key) => {
     snapshot[key] = state[key];
   });
+  const email = state.cloudMemberSync.email.toLowerCase();
+  snapshot.profiles = state.profiles.filter((item) => String(item.email || "").toLowerCase() === email);
   snapshot.savedAt = new Date().toISOString();
   snapshot.schemaVersion = STORAGE_SCHEMA_VERSION;
   return snapshot;
@@ -690,6 +732,7 @@ async function pushMemberCloudState(immediate = false) {
 
 async function refreshMemberDirectory(force = false, activityZip = null, radius = null) {
   if (!canUseMemberCloudSync()) return false;
+  const token = state.cloudMemberSync.token;
   const refreshedAt = Date.parse(state.memberDirectoryUpdatedAt || "") || 0;
   const profileZip = currentSocietyProfile()?.zip || "";
   const zipValue = activityZip === null ? (state.memberHomeZip || profileZip) : activityZip;
@@ -709,6 +752,7 @@ async function refreshMemberDirectory(force = false, activityZip = null, radius 
       }),
     });
     const result = await response.json().catch(() => ({}));
+    if (token !== state.cloudMemberSync.token) return false;
     if (!response.ok || !result.ok) throw new Error(result.error || "Member directory unavailable");
     state.memberDirectory = Array.isArray(result.profiles) ? result.profiles : [];
     state.memberActivity = Array.isArray(result.activities) ? result.activities : [];
@@ -717,6 +761,7 @@ async function refreshMemberDirectory(force = false, activityZip = null, radius 
     state.memberActivityZip = requestedZip;
     state.memberActivityRadius = requestedRadius;
     state.memberDirectoryUpdatedAt = new Date().toISOString();
+    updateMemberSuggestions();
     localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
     return true;
   } catch {
@@ -1304,9 +1349,6 @@ async function signInSocietyMember(email, password) {
       if (!response.ok || !result.ok) {
         if (result.needsPasswordSetup) {
           showSocietyAccountMessage(result.error, "notice");
-          setAuthPanel("signup");
-          els.societyAccountForm.elements.email.value = normalizedEmail;
-          els.societyAccountForm.elements.email.focus();
           return;
         }
         showSocietyAccountMessage(result.error || "That email and password did not match.", "error");
@@ -1509,6 +1551,11 @@ async function saveResetPassword() {
 }
 
 function handleSocietyAppClick(event) {
+  const safetyAction = event.target.closest("[data-report-kind],[data-safety-block],[data-safety-unblock],[data-blocked-settings],[data-delete-account],[data-close-safety-dialog],[data-message-reply]");
+  if (safetyAction) {
+    handleMemberSafetyAction(safetyAction);
+    return;
+  }
   const authButton = event.target.closest("[data-auth-panel]");
   if (authButton) {
     setAuthPanel(authButton.dataset.authPanel);
@@ -1799,7 +1846,7 @@ function handleSocietyAppClick(event) {
   if (dateMessageButton) {
     const match = datingDirectoryProfiles().find((profile) => profile.id === dateMessageButton.dataset.dateMessage);
     const name = publicMemberName(match, "Club Society member");
-    openPrefilledMessage(name, `Hi ${name}, I found your profile in It's Just… and would like to connect.`);
+    if (match) openPrefilledMessage(name, `Hi ${name}, I found your profile in It's Just… and would like to connect.`, match.email);
     return;
   }
 
@@ -1921,6 +1968,7 @@ function setSocietyTab(tab) {
     return;
   }
   closeLessonApplications();
+  showMemberSafetyStatus("");
   if (GOLF_SOCIETY_TABS.has(tab)) societySportContext = "golf";
   if (PICKLEBALL_SOCIETY_TABS.has(tab)) societySportContext = "pickleball";
   state.activeSocietyTab = tab;
@@ -1939,7 +1987,10 @@ function setSocietyTab(tab) {
   if (tab === "partners") renderCasualMatches();
   if (tab === "connectPlayers") {
     renderSocietyFriends();
-    refreshScopedMemberData(false, renderSocietyFriends);
+    refreshScopedMemberData(false, async () => {
+      renderSocietyFriends();
+      await syncSocietyConnection("list");
+    });
   }
   if (["events", "partners", "clubGroups", "golfFindGame"].includes(tab)) {
     const rerender = { events: renderMemberEvents, partners: renderCasualMatches, clubGroups: renderClubGroups, golfFindGame: renderGolfMatchDeck }[tab];
@@ -1982,6 +2033,7 @@ function setSocietyTab(tab) {
     renderLessonListings("golf");
     refreshScopedMemberData(false, () => renderLessonListings("golf"));
   }
+  if (tab === "golfMessages") refreshMemberInbox();
 }
 
 function activeMemberSearchZip() {
@@ -2080,8 +2132,8 @@ function renderLessonListings(sport) {
   [...state.memberLessons, ...state.lessonListings].forEach((item) => {
     if (item?.id) byId.set(item.id, { ...(byId.get(item.id) || {}), ...item });
   });
-  const listings = [...byId.values()].filter((item) => item.sport === sport && item.paymentStatus === "paid");
-  target.innerHTML = listings.length ? listings.map((item) => `<article class="society-list-card" data-paid-lesson="${escapeHtml(item.id)}"><strong>${escapeHtml(item.name)}</strong><span>${escapeHtml(item.location)}${item.zip ? ` · ZIP ${escapeHtml(item.zip)}` : ""}${Number.isFinite(Number(item.milesAway)) ? ` · ${Number(item.milesAway).toFixed(1)} miles away` : ""} | ${escapeHtml(item.format)}</span><p>${escapeHtml(item.bio)}</p></article>`).join("") : `<div class="empty">No verified ${sport} instructors are listed in this area yet. Expand the distance or check again soon.</div>`;
+  const listings = [...byId.values()].filter((item) => item.sport === sport && item.paymentStatus === "paid" && canShowMemberContent(item));
+  target.innerHTML = listings.length ? listings.map((item) => `<article class="society-list-card" data-paid-lesson="${escapeHtml(item.id)}"><strong>${escapeHtml(item.name)}</strong><span>${escapeHtml(item.location)}${item.zip ? ` · ZIP ${escapeHtml(item.zip)}` : ""}${Number.isFinite(Number(item.milesAway)) ? ` · ${Number(item.milesAway).toFixed(1)} miles away` : ""} | ${escapeHtml(item.format)}</span><p>${escapeHtml(item.bio)}</p><div class="member-safety-actions">${memberSafetyActions(item.ownerEmail, "lesson", item.id, item.name)}</div></article>`).join("") : `<div class="empty">No verified ${sport} instructors are listed in this area yet. Expand the distance or check again soon.</div>`;
 }
 
 function hasSocietyAccess() {
@@ -2229,7 +2281,7 @@ function memberDiscoveryItems() {
       zip: item.zip || profileZip,
     })),
     ...state.memberEvents.map((item) => ({ ...item, type: "event", sport: String(item.sport || "both").toLowerCase(), zip: item.zip || profileZip })),
-  ].filter((item) => !isSampleActivity(item));
+  ].filter((item) => !isSampleActivity(item) && canShowMemberContent(item));
   const byId = new Map();
   [...localItems, ...state.memberActivity].forEach((item) => {
     if (!item?.id) return;
@@ -2285,6 +2337,7 @@ function renderMemberDiscovery() {
           <p>${escapeHtml(timing)}</p>
           <p>${escapeHtml(location || "Location shared by the host")}${item.spots ? ` · ${escapeHtml(item.spots)} open` : ""}</p>
           <button data-home-open="${cardDestination}" type="button">View details</button>
+          <div class="member-safety-actions">${memberSafetyActions(item.ownerEmail, item.type, item.id, item.ownerName)}</div>
         </div>
       </article>`;
   }).join("") : `
@@ -2306,7 +2359,7 @@ function memberEventItems({ applyFilter = true } = {}) {
   const preferredSport = state.memberHomeSport || currentSocietyProfile()?.preferredSport || "both";
   const byId = new Map();
   [...state.events, ...localMemberEvents, ...remoteMemberEvents].forEach((item) => {
-    if (!item?.id || item.published === false || String(item.ownerEmail || "").toLowerCase().endsWith("@example.com")) return;
+    if (!item?.id || item.published === false || String(item.ownerEmail || "").toLowerCase().endsWith("@example.com") || !canShowMemberContent(item)) return;
     byId.set(item.id, { ...(byId.get(item.id) || {}), ...item });
   });
   return [...byId.values()]
@@ -2340,6 +2393,7 @@ function renderMemberEvents() {
         ${item.website ? `<a href="${escapeHtml(item.website)}" target="_blank" rel="noopener">Event website</a>` : `<span>${escapeHtml(item.capacity ? `${item.capacity} spots` : "Member event")}</span>`}
         <button data-society-event-rsvp="${escapeHtml(item.id)}" type="button">RSVP</button>
         <button data-society-event-message="${escapeHtml(item.id)}" type="button">Message</button>
+        ${memberSafetyActions(item.ownerEmail, "event", item.id, item.ownerName)}
       </div>
     </article>`).join("") : `<div class="empty">No member events were found in this area. Expand the search distance or post the first event.</div>`;
 }
@@ -2418,6 +2472,7 @@ async function previewSocietyPhoto() {
 async function saveSocietyProfileFromDrawer() {
   const profileFormData = new FormData(els.societyProfileDrawer);
   const data = Object.fromEntries(profileFormData.entries());
+  if (isStandaloneLaunch && !checkMemberContent(data, els.societyProfileDrawer)) return;
   const interests = profileFormData.getAll("interests").map(String);
   if (!data.email?.trim()) {
     els.societyAccountMessage.textContent = "Add an email before saving your profile.";
@@ -2499,12 +2554,24 @@ function promptForSocietyPhoto() {
   els.societyAccountMessage.textContent = "Add a profile photo before messaging or posting an event.";
 }
 
-function logoutSociety() {
-  pushMemberCloudState(true);
+function logoutSociety(saveBackup = true) {
+  if (saveBackup) pushMemberCloudState(true);
+  clearTimeout(memberCloudSyncTimer);
   closeLessonApplications();
+  memberSafetyBlocks = [];
+  memberInbox = [];
+  inboxRequest++;
+  messageRecipientEmail = "";
+  els.golfMessageForm.reset();
+  renderGolfMessages();
+  const blockedSettings = document.querySelector("#memberBlockedSettings");
+  if (blockedSettings) blockedSettings.hidden = true;
   state.societySessionEmail = "";
   state.cloudMemberSync = { email: "", token: "", lastPulledAt: "", lastPushedAt: "", status: "Local only" };
   state.memberDirectory = [];
+  state.memberActivity = [];
+  state.memberGroups = [];
+  state.memberLessons = [];
   state.memberDirectoryUpdatedAt = "";
   state.profiles.forEach((profile) => {
     profile.stayLoggedIn = false;
@@ -2573,7 +2640,7 @@ async function resizeEventPhoto(file) {
 
 function societyDirectoryCards() {
   const currentEmail = state.societySessionEmail?.toLowerCase();
-  const savedProfiles = mergeRecords(state.profiles, state.memberDirectory, (profile) => profile.email || profile.id)
+  const savedProfiles = (isStandaloneLaunch ? state.memberDirectory : mergeRecords(state.profiles, state.memberDirectory, (profile) => profile.email || profile.id))
     .filter((profile) => profile.email?.toLowerCase() !== currentEmail && profile.discoverable === true)
     .filter((profile) => !isSampleMember(profile))
     .map((profile) => ({
@@ -2636,7 +2703,7 @@ function renderSocietyFriends() {
   }
   const query = (els.societyFriendSearch?.value || "").trim().toLowerCase();
   const filter = state.societyFriendFilter || "all";
-  const cards = societyDirectoryCards().filter((card) => !state.societyBlockedMembers.includes(card.id)).filter((card) => {
+  const cards = societyDirectoryCards().filter((card) => isStandaloneLaunch || !state.societyBlockedMembers.includes(card.id)).filter((card) => {
     const haystack = `${card.name} ${card.city} ${card.sport} ${card.skill} ${card.vibe}`.toLowerCase();
     const matchesQuery = !query || haystack.includes(query);
     const matchesFilter = filter === "all"
@@ -2831,7 +2898,8 @@ function renderPostCard(post, type) {
       <div class="society-post-actions">
         <span>${rsvps.length} RSVP${rsvps.length === 1 ? "" : "s"}</span>
         <button ${action}="${escapeHtml(post.id)}" type="button">RSVP</button>
-        <button ${messageAction}="${escapeHtml(post.id)}" type="button">Message</button>
+        ${post.ownerEmail && post.ownerEmail !== state.societySessionEmail ? `<button ${messageAction}="${escapeHtml(post.id)}" type="button">Message</button>` : ""}
+        ${memberSafetyActions(post.ownerEmail, post.type || (type === "match" ? "match" : "game"), post.id, post.ownerName)}
       </div>
     </article>
   `;
@@ -2911,7 +2979,7 @@ function allPlayablePosts() {
 }
 
 function findPlayablePost(id) {
-  return allPlayablePosts().find((post) => post.id === id);
+  return [...state.memberActivity, ...allPlayablePosts()].find((post) => post.id === id && canShowMemberContent(post));
 }
 
 function messagePostCreator(id) {
@@ -2919,7 +2987,8 @@ function messagePostCreator(id) {
   if (!post) return;
   openPrefilledMessage(
     publicNameFromString(post.ownerName || "Society Member"),
-    `Hey ${publicNameFromString(post.ownerName || "there")}, I saw your post for ${post.title || "a game"} and wanted to connect.`
+    `Hey ${publicNameFromString(post.ownerName || "there")}, I saw your post for ${post.title || "a game"} and wanted to connect.`,
+    post.ownerEmail
   );
 }
 
@@ -3123,13 +3192,14 @@ function renderPickleDateProfiles() {
       <div class="pickle-date-avatar">${escapeHtml(initials(publicMemberName(profile)))}</div>
       <div><span>${escapeHtml(profile.dateAge || profile.age)} | about ${datingDistanceMiles(current, profile)} miles away | ${escapeHtml(datingSportLabel(profile.dateSports || profile.preferredSport))}</span><strong>${escapeHtml(publicMemberName(profile, "Club Society member"))}</strong><p>${escapeHtml(profile.dateBio || "Open to a low-pressure sporting connection.")}</p><em>${escapeHtml(profile.dateIdea || "A casual first game or round.")}</em></div>
       <button data-date-message="${escapeHtml(profile.id)}" type="button">Message</button>
+      <div class="member-safety-actions">${memberSafetyActions(profile.email, "dating", "", publicMemberName(profile))}</div>
     </article>
   `).join("") : `<article class="society-list-card"><strong>No mutual matches yet</strong><p>Adjust your saved preferences or check again as more members opt in.</p></article>`;
 }
 
 function datingDirectoryProfiles() {
   const currentEmail = String(state.societySessionEmail || "").toLowerCase();
-  return mergeRecords(state.profiles, state.memberDirectory, (profile) => profile.email || profile.id)
+  return (isStandaloneLaunch ? state.memberDirectory : mergeRecords(state.profiles, state.memberDirectory, (profile) => profile.email || profile.id))
     .filter((profile) => String(profile.email || "").toLowerCase() !== currentEmail)
     .filter((profile) => profile.dateProfileActive === true)
     .filter((profile) => !isSampleMember(profile));
@@ -3382,7 +3452,7 @@ function renderSocietyFriendCard(card) {
       </div>
       <div class="society-friend-actions">
         ${isFriend ? `<button class="active" data-friend-remove="${escapeHtml(card.id)}" type="button">Remove</button>` : `<button class="${pending ? "active" : ""}" data-friend-add="${escapeHtml(card.id)}" type="button" ${pending ? "disabled" : ""}>${pending ? "Requested" : "Connect"}</button>`}
-        <button class="danger-link" data-friend-block="${escapeHtml(card.id)}" type="button">Block</button>
+        ${memberSafetyActions(card.email, "profile", "", card.name)}
         <button ${card.allowMessages === false ? "disabled" : `data-friend-message="${escapeHtml(card.id)}"`} type="button">${card.allowMessages === false ? "No messages" : "Message"}</button>
       </div>
     </article>
@@ -3407,13 +3477,34 @@ function addSocietyFriend(id) {
 function acceptSocietyFriend(requestId) { const request = state.societyFriendRequests.find((item) => item.id === requestId); if (!request) return; if (!state.societyFriends.includes(request.memberId)) state.societyFriends.push(request.memberId); state.societyFriendRequests = state.societyFriendRequests.filter((item) => item.id !== requestId); syncSocietyConnection("approve", request.memberId); saveState(); renderSocietyFriends(); updateSocietyHome(); }
 function declineSocietyFriend(requestId) { const request = state.societyFriendRequests.find((item) => item.id === requestId); if (request) syncSocietyConnection("decline", request.memberId); state.societyFriendRequests = state.societyFriendRequests.filter((item) => item.id !== requestId); saveState(); renderSocietyFriends(); }
 function removeSocietyFriend(id) { syncSocietyConnection("remove", id); state.societyFriends = state.societyFriends.filter((item) => item !== id); saveState(); renderSocietyFriends(); updateSocietyHome(); }
-function blockSocietyFriend(id) { if (!window.confirm("Block this member? They will disappear from Connect Players and will not be able to connect with you.")) return; syncSocietyConnection("block", id); state.societyBlockedMembers = Array.from(new Set([...state.societyBlockedMembers, id])); state.societyFriends = state.societyFriends.filter((item) => item !== id); state.societyFriendRequests = state.societyFriendRequests.filter((item) => item.memberId !== id); saveState(); renderSocietyFriends(); updateSocietyHome(); }
+function blockSocietyFriend(id) {
+  const card = societyDirectoryCards().find((item) => item.id === id);
+  if (card?.email) requestMemberBlock(card.email);
+}
 
 async function syncSocietyConnection(action, memberId) {
   if (!canUseMemberCloudSync()) return;
   const card = societyDirectoryCards().find((item) => item.id === memberId);
-  if (!card?.email) return;
-  try { await fetch("/api/member-connections", { method:"POST", headers:{"Content-Type":"application/json"}, body:JSON.stringify({ action, email:state.cloudMemberSync.email, syncToken:state.cloudMemberSync.token, targetEmail:card.email }) }); } catch { /* Keep local request queued in account sync. */ }
+  const targetEmail = card?.email || state.societyFriendRequests.find((item) => item.memberId === memberId)?.email || (isValidEmail(memberId) ? memberId : "");
+  if (action !== "list" && !targetEmail) return;
+  try {
+    const result = await memberSafetyRequest("member-connections", { action, targetEmail });
+    memberSafetyBlocks = result.blocked;
+    const cards = societyDirectoryCards();
+    state.societyFriends = result.connections.filter((connection) => connection.status === "approved")
+      .map((connection) => cards.find((item) => item.email === connection.email)?.id || connection.email);
+    state.societyFriendRequests = result.connections.filter((connection) => connection.status === "pending").map((connection) => ({
+      id: connection.email,
+      memberId: cards.find((item) => item.email === connection.email)?.id || connection.email,
+      name: connection.name,
+      email: connection.email,
+      direction: connection.direction,
+      status: connection.status,
+    }));
+    renderSocietyFriends();
+  } catch (error) {
+    if (action !== "list") showMemberSafetyStatus(error.message, true);
+  }
 }
 
 function messageSocietyFriend(id) {
@@ -3429,6 +3520,7 @@ function messageSocietyFriend(id) {
   }
   setSocietyTab("golfMessages");
   els.golfMessageForm.elements.to.value = card.name;
+  messageRecipientEmail = card.email;
   els.golfMessageForm.elements.body.value = `Want to connect for ${String(card.sport).includes("golf") ? "a round" : "a game"} sometime?`;
 }
 
@@ -3496,6 +3588,7 @@ function isGroupMember(group, email = currentGroupIdentity().email) {
 function myClubGroups() {
   const identity = currentGroupIdentity();
   return state.clubGroups.filter((group) => {
+    if (!canShowMemberContent(group)) return false;
     const isOwner = isGroupOwner(group, identity.email);
     const isJoined = isGroupMember(group, identity.email);
     const isInvited = isGroupInvited(group, identity);
@@ -3508,7 +3601,7 @@ function renderClubGroups() {
   const identity = currentGroupIdentity();
   const byId = new Map();
   [...state.memberGroups, ...state.clubGroups].forEach((group) => {
-    if (group?.id) byId.set(group.id, { ...(byId.get(group.id) || {}), ...group });
+    if (group?.id && canShowMemberContent(group)) byId.set(group.id, { ...(byId.get(group.id) || {}), ...group });
   });
   const requestedZip = state.memberHomeNationwide ? "" : activeMemberSearchZip();
   const radius = Number(state.memberSearchRadius || 25);
@@ -3556,6 +3649,7 @@ function renderClubGroupCard(group, currentEmail, context = "mine") {
       <div class="club-group-messages"><span>Group chat</span>${messages}</div>
       <div class="society-friend-actions">
         ${canJoin ? `<button class="primary" data-group-join="${escapeHtml(group.id)}" type="button">Join Group</button>` : `<button data-group-message="${escapeHtml(group.id)}" type="button">Message Group</button>`}
+        ${memberSafetyActions(group.ownerEmail, "group", group.id, group.ownerName)}
         ${context === "public" && isJoined ? `<button class="active" type="button" disabled>Joined</button>` : ""}
         ${isOwner && context === "mine" ? `<button data-group-add-event="${escapeHtml(group.id)}" type="button">Schedule Event</button><button class="danger" data-group-delete="${escapeHtml(group.id)}" type="button">Delete</button>` : ""}
       </div>
@@ -3589,6 +3683,7 @@ function messageClubGroup(id) {
   if (!group) return;
   const body = window.prompt(`Message ${group.name}`);
   if (!body?.trim()) return;
+  if (isStandaloneLaunch && !checkMemberContent({ body })) return;
   group.messages = group.messages || [];
   group.messages.unshift({ from: currentPostOwner().ownerName, body: body.trim(), at: new Date().toISOString() });
   saveState();
@@ -3601,6 +3696,7 @@ function addClubGroupEvent(id) {
   if (!group) return;
   const title = window.prompt("Event name");
   if (!title?.trim()) return;
+  if (isStandaloneLaunch && !checkMemberContent({ title })) return;
   const date = window.prompt("Event date, ex: Friday or 2026-08-01") || "";
   const time = window.prompt("Start time, ex: 6:00 PM") || "";
   const repeats = window.prompt("Repeat schedule: One-time, Weekly, Monthly") || "One-time";
@@ -3715,33 +3811,36 @@ async function saveGolfTeeTime(event) {
 function saveGolfGroup(event) {
   event.preventDefault();
   const data = Object.fromEntries(new FormData(els.golfGroupForm).entries());
-  state.golfGroups.unshift({ ...data, id: newId(), createdAt: new Date().toISOString() });
+  state.golfGroups.unshift({ ...data, ...currentPostOwner(), id: newId(), createdAt: new Date().toISOString() });
   els.golfGroupForm.reset();
   saveState();
   renderGolf();
 }
 
-function saveGolfMessage(event) {
+async function saveGolfMessage(event) {
   event.preventDefault();
   const data = Object.fromEntries(new FormData(els.golfMessageForm).entries());
-  const recipient = resolveMessageRecipient(data.to);
-  if (!recipient.ok) {
-    els.societyAccountMessage.textContent = recipient.message;
+  const recipient = messageRecipientEmail ? { ok: true, email: messageRecipientEmail } : resolveMessageRecipient(data.to);
+  if (!recipient.ok || !recipient.email) {
+    setSafetyFormStatus(els.golfMessageForm, recipient.message || "Choose a Club Society member to message.");
     els.golfMessageForm.elements.to.focus();
     return;
   }
-  state.golfMessages.unshift({
-    ...data,
-    to: recipient.name,
-    toId: recipient.id || "",
-    id: newId(),
-    from: currentPostOwner().ownerName || "You",
-    createdAt: new Date().toISOString(),
-  });
-  els.golfMessageForm.reset();
-  saveState();
-  renderGolf();
-  els.societyAccountMessage.textContent = `Message sent to ${recipient.name}.`;
+  const submit = event.submitter || els.golfMessageForm.querySelector('[type="submit"]');
+  if (submit.disabled) return;
+  submit.disabled = true;
+  try {
+    await memberSafetyRequest("member-safety", { action: "send", targetEmail: recipient.email, body: data.body, messageId: crypto.randomUUID() });
+    els.golfMessageForm.reset();
+    messageRecipientEmail = "";
+    setSafetyFormStatus(els.golfMessageForm, "");
+    await refreshMemberInbox();
+    showMemberSafetyStatus("Message sent.");
+  } catch (error) {
+    setSafetyFormStatus(els.golfMessageForm, error.message);
+  } finally {
+    submit.disabled = false;
+  }
 }
 
 function passGolfMatch() {
@@ -3764,6 +3863,7 @@ function messageGolfMatch() {
   }
   setSocietyTab("golfMessages");
   els.golfMessageForm.elements.to.value = card.name;
+  messageRecipientEmail = card.email || "";
   els.golfMessageForm.elements.body.value = `Interested in ${card.cta.toLowerCase()} at ${card.course}.`;
 }
 
@@ -3794,6 +3894,7 @@ function renderGolfMatchDeck() {
         ${card.tags.map((tag) => `<em>${escapeHtml(tag)}</em>`).join("")}
       </div>
       <div class="golf-card-cta">${escapeHtml(card.cta)}</div>
+      <div class="member-safety-actions">${memberSafetyActions(card.email, card.kind, card.id, card.name)}</div>
     </article>
   `;
 }
@@ -3821,15 +3922,239 @@ function renderGolfGroups() {
 }
 
 function renderGolfMessages() {
-  els.golfMessageList.innerHTML = state.golfMessages.length
-    ? state.golfMessages.map((message) => `
+  els.golfMessageList.innerHTML = memberInbox.length
+    ? memberInbox.map((message) => `
       <article class="society-list-card">
-        <strong>${escapeHtml(message.to)}</strong>
-        <span>${escapeHtml(publicNameFromString(message.from))} | ${formatDateTime(message.createdAt)}</span>
+        <strong>${message.incoming ? "From" : "To"} ${escapeHtml(message.name)}</strong>
+        <span>${formatDateTime(message.createdAt)}</span>
         <p>${escapeHtml(message.body)}</p>
+        <div class="member-safety-actions">
+          <button data-message-reply="${escapeHtml(message.id)}" type="button">Reply</button>
+          ${memberSafetyActions(message.email, message.incoming ? "message" : "profile", message.incoming ? message.id : "", message.name)}
+        </div>
       </article>
     `).join("")
-    : `<div class="empty">No golf messages yet. Message a match or tee-time host to start the conversation.</div>`;
+    : `<div class="empty">No member messages yet.</div>`;
+}
+
+function setSafetyFormStatus(form, text) {
+  let status = form.querySelector(".safety-inline-status");
+  if (!status) {
+    status = document.createElement("p");
+    status.className = "safety-inline-status";
+    status.setAttribute("role", "status");
+    form.append(status);
+  }
+  status.textContent = text;
+  status.hidden = !text;
+}
+
+function showMemberSafetyStatus(text, error = false) {
+  const status = document.querySelector("#memberSafetyStatus");
+  if (!status) return;
+  status.textContent = text;
+  status.hidden = !text;
+  status.toggleAttribute("data-error", error);
+}
+
+function checkMemberContent(data, form) {
+  const message = !memberContentRules ? "Content checks are loading. Try again once the app is online."
+    : memberContentRules.hasObjectionableContent(data) ? memberContentRules.CONTENT_NOTICE : "";
+  if (form) setSafetyFormStatus(form, message);
+  else if (message) showMemberSafetyStatus(message, true);
+  return !message;
+}
+
+function memberSafetyActions(email, kind, id, name) {
+  const address = String(email || "").toLowerCase();
+  if (!address || address === String(state.societySessionEmail || "").toLowerCase()) return "";
+  return `<button data-report-kind="${escapeHtml(kind)}" data-report-member="${escapeHtml(address)}"
+    data-report-id="${escapeHtml(id || "")}" data-report-name="${escapeHtml(publicNameFromString(name || "Club member"))}" type="button">Report</button>
+    <button data-safety-block="${escapeHtml(address)}" type="button">Block member</button>`;
+}
+
+function canShowMemberContent(item) {
+  const email = String(item.ownerEmail || "").toLowerCase();
+  if (email && memberSafetyBlocks.some((member) => member.email === email)) return false;
+  if (item.remoteCopy && email && !state.memberGroups.some((group) => group.id === item.id)) return false;
+  return !memberContentRules?.hasObjectionableContent(item);
+}
+
+async function memberSafetyRequest(endpoint, payload) {
+  if (!canUseMemberCloudSync()) throw new Error("Sign in again to use this feature.");
+  const { email, token } = state.cloudMemberSync;
+  const response = await fetch(`/api/${endpoint}`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ ...payload, email, syncToken: token }),
+  });
+  const result = await response.json().catch(() => ({}));
+  if (token !== state.cloudMemberSync.token) throw new Error("Your session changed. Try again.");
+  if (!response.ok || !result.ok) throw new Error(result.error || "The request could not be completed. Try again.");
+  return result;
+}
+
+function handleMemberSafetyAction(button) {
+  const data = button.dataset;
+  if ("closeSafetyDialog" in data) {
+    const dialog = button.closest("dialog");
+    dialog.close();
+    dialog.querySelector("form").reset();
+  } else if ("deleteAccount" in data) {
+    const form = document.querySelector("#deleteAccountForm");
+    form.reset();
+    setSafetyFormStatus(form, "");
+    document.querySelector("#deleteAccountDialog").showModal();
+  } else if (data.reportKind) {
+    memberReportTarget = { kind: data.reportKind, targetEmail: data.reportMember, contentId: data.reportId };
+    const form = document.querySelector("#memberReportForm");
+    form.reset();
+    setSafetyFormStatus(form, "");
+    document.querySelector("#memberReportSubject").textContent = `Report involving ${data.reportName}. Reports are sent to Club Society for review.`;
+    document.querySelector("#memberReportDialog").showModal();
+  } else if (data.safetyBlock) {
+    requestMemberBlock(data.safetyBlock);
+  } else if (data.safetyUnblock) {
+    changeMemberBlock(data.safetyUnblock, false);
+  } else if ("blockedSettings" in data) {
+    const settings = document.querySelector("#memberBlockedSettings");
+    settings.hidden = !settings.hidden;
+    if (!settings.hidden) refreshBlockedMembers();
+  } else if (data.messageReply) {
+    const message = memberInbox.find((item) => item.id === data.messageReply);
+    if (!message) return;
+    els.golfMessageForm.elements.to.value = message.name;
+    messageRecipientEmail = message.email;
+    els.golfMessageForm.elements.body.focus();
+  }
+}
+
+async function submitMemberReport(event) {
+  event.preventDefault();
+  const form = event.currentTarget;
+  const submit = form.querySelector('[type="submit"]');
+  if (submit.disabled || !memberReportTarget) return;
+  submit.disabled = true;
+  try {
+    await memberSafetyRequest("member-safety", { action: "report", ...memberReportTarget, ...Object.fromEntries(new FormData(form)) });
+    form.closest("dialog").close();
+    form.reset();
+    memberReportTarget = null;
+    showMemberSafetyStatus("Report received. Club Society will review it.");
+  } catch (error) {
+    setSafetyFormStatus(form, error.message);
+  } finally {
+    submit.disabled = false;
+  }
+}
+
+async function deleteSocietyAccount(event) {
+  event.preventDefault();
+  const form = event.currentTarget;
+  const submit = form.querySelector('[type="submit"]');
+  if (submit.disabled) return;
+  submit.disabled = true;
+  const email = String(state.cloudMemberSync.email || "").toLowerCase();
+  try {
+    await memberSafetyRequest("member-signup", { action: "delete_account", ...Object.fromEntries(new FormData(form)) });
+    const mine = (item) => String(item?.ownerEmail || item?.email || "").toLowerCase() === email;
+    state.profiles = state.profiles.filter((item) => !mine(item));
+    for (const key of ["quickGames", "casualMatches", "golfTeeTimes", "memberEvents", "clubGroups", "golfGroups", "lessonListings", "posts"]) {
+      state[key] = state[key].filter((item) => !mine(item) && item.ownerEmail && !item.remoteCopy);
+    }
+    for (const key of ["societyFavorites", "societyFriends", "societyFriendRequests", "societyBlockedMembers", "golfMessages", "memberHostArchives"]) state[key] = [];
+    state.memberHostDrafts = {};
+    state.memberHomeZip = "";
+    state.memberSearchCustomized = false;
+    state.memberHomeNationwide = false;
+    for (const key of ["court", "golfCourse"]) {
+      state[`${key}Zip`] = "";
+      state[`${key}Results`] = [];
+      state[`${key}ResultsKey`] = "";
+      state[`${key}FallbackUrl`] = "";
+    }
+    placeMapLookup.clear();
+    form.closest("dialog").close();
+    form.reset();
+    els.societyProfileDrawer.reset();
+    els.societyAccountForm.reset();
+    localStorage.removeItem("clubSociety.stayLoggedIn.v1");
+    logoutSociety(false);
+    showMemberSafetyStatus("Your Club Society account was deleted.");
+  } catch (error) {
+    setSafetyFormStatus(form, error.message);
+  } finally {
+    submit.disabled = false;
+  }
+}
+
+async function refreshMemberInbox() {
+  const request = ++inboxRequest;
+  if (!canUseMemberCloudSync()) return;
+  try {
+    const result = await memberSafetyRequest("member-safety", { action: "messages" });
+    if (request !== inboxRequest) return;
+    memberInbox = result.messages;
+    renderGolfMessages();
+  } catch (error) {
+    if (request === inboxRequest) setSafetyFormStatus(els.golfMessageForm, error.message);
+  }
+}
+
+function requestMemberBlock(email) {
+  memberBlockTarget = email;
+  document.querySelector("#memberBlockDialog").showModal();
+}
+
+async function changeMemberBlock(email, blocking) {
+  try {
+    const result = await memberSafetyRequest("member-connections", { action: blocking ? "block" : "unblock", targetEmail: email });
+    memberSafetyBlocks = result.blocked;
+    if (blocking) {
+      const isTarget = (item) => String(item.email || item.ownerEmail || "").toLowerCase() === email;
+      const blockedIds = new Set(state.memberDirectory.filter(isTarget).map((item) => item.id));
+      state.societyFriends = state.societyFriends.filter((id) => !blockedIds.has(id));
+      state.societyFriendRequests = state.societyFriendRequests.filter((item) => !blockedIds.has(item.memberId));
+      for (const key of ["memberDirectory", "memberActivity", "memberGroups", "memberLessons"]) state[key] = state[key].filter((item) => !isTarget(item));
+      memberInbox = memberInbox.filter((item) => !isTarget(item));
+      if (messageRecipientEmail === email) {
+        els.golfMessageForm.reset();
+        messageRecipientEmail = "";
+      }
+      if (els.societyProfilePreview) els.societyProfilePreview.innerHTML = "";
+      saveState();
+    }
+    renderBlockedMembers();
+    renderGolfMessages();
+    updateMemberSuggestions();
+    renderScopedMemberViews();
+    renderQuickGames();
+    renderMyGroups();
+    await refreshMemberDirectory(true);
+    renderScopedMemberViews();
+    if (state.activeSocietyTab === "golfMessages") refreshMemberInbox();
+    showMemberSafetyStatus(blocking ? "Member blocked." : "Member unblocked.");
+  } catch (error) {
+    showMemberSafetyStatus(error.message, true);
+  }
+}
+
+async function refreshBlockedMembers() {
+  try {
+    const result = await memberSafetyRequest("member-connections", { action: "list" });
+    memberSafetyBlocks = result.blocked;
+    renderBlockedMembers();
+  } catch (error) {
+    showMemberSafetyStatus(error.message, true);
+  }
+}
+
+function renderBlockedMembers() {
+  const list = document.querySelector("#memberBlockedList");
+  list.innerHTML = memberSafetyBlocks.length ? memberSafetyBlocks.map((member) => `
+    <article class="society-list-card"><strong>${escapeHtml(member.name)}</strong>
+      <button data-safety-unblock="${escapeHtml(member.email)}" type="button">Unblock</button>
+    </article>`).join("") : `<p>You haven&rsquo;t blocked anyone.</p>`;
 }
 
 function messageSuggestionCards() {
@@ -3844,13 +4169,13 @@ function messageSuggestionCards() {
       email: item.email,
       type: "Member",
     }));
-  const groupCards = state.clubGroups.map((item) => ({
+  const groupCards = state.clubGroups.filter(canShowMemberContent).map((item) => ({
     id: item.id,
     name: item.name,
-    email: "",
+    email: item.ownerEmail || "",
     type: item.visibility === "private" ? "Private group" : "Group",
   }));
-  const postOwnerCards = allPlayablePosts()
+  const postOwnerCards = [...allPlayablePosts(), ...state.memberActivity]
     .filter((item) => item.ownerName)
     .map((item) => ({
       id: item.ownerEmail || item.ownerName,
@@ -3876,8 +4201,8 @@ function messageSuggestionCards() {
 
 function updateMemberSuggestions() {
   if (!els.memberSuggestionList) return;
-  els.memberSuggestionList.innerHTML = messageSuggestionCards().map((item) => `
-    <option value="${escapeHtml(item.name)}" label="${escapeHtml([item.type, item.email].filter(Boolean).join(" | "))}"></option>
+  els.memberSuggestionList.innerHTML = messageSuggestionCards().filter((item) => item.email).map((item) => `
+    <option value="${escapeHtml(item.name)}" label="${escapeHtml(item.type)}"></option>
   `).join("");
 }
 
@@ -3894,13 +4219,14 @@ function resolveMessageRecipient(value) {
   return { ok: false, message: "No matching member or group found. Try a different name." };
 }
 
-function openPrefilledMessage(to, body) {
+function openPrefilledMessage(to, body, email = "") {
   if (!profileHasPhoto()) {
     promptForSocietyPhoto();
     return;
   }
   setSocietyTab("golfMessages");
   els.golfMessageForm.elements.to.value = to || "Club Society Host";
+  messageRecipientEmail = email;
   els.golfMessageForm.elements.body.value = body || "Wanted to connect about this post.";
   els.golfMessageForm.elements.body.focus();
 }
@@ -3911,7 +4237,7 @@ function golfMatchCards() {
   const radius = Number(state.memberSearchRadius || 25);
   const currentEmail = String(currentSocietyProfile()?.email || state.societySessionEmail || "").toLowerCase();
   [...state.golfTeeTimes, ...state.memberActivity.filter((item) => item.sport === "golf" && ["round", "game", "match"].includes(item.type))].forEach((item) => {
-    if (!item?.id || isSampleActivity(item)) return;
+    if (!item?.id || isSampleActivity(item) || !canShowMemberContent(item)) return;
     if (item.ownerSelf || String(item.ownerEmail || "").toLowerCase() === currentEmail) {
       byId.delete(item.id);
       return;
@@ -3919,6 +4245,8 @@ function golfMatchCards() {
     if (requestedZip && !(Number.isFinite(Number(item.milesAway)) ? Number(item.milesAway) <= radius : String(item.zip || "") === requestedZip)) return;
     byId.set(item.id, {
       id: item.id,
+      kind: item.type || "round",
+      email: item.ownerEmail,
       name: publicNameFromString(item.ownerName || "Club member"),
       course: item.course || item.location || item.title || "Golf round",
       time: [item.date || item.day, formatDisplayTime(item.time)].filter(Boolean).join(" "),
@@ -4071,14 +4399,18 @@ function openEventRsvp(id) {
 }
 
 function messageEventHost(id) {
-  const item = state.events.find((event) => event.id === id);
+  const item = memberEventItems(false).find((event) => event.id === id) || state.events.find((event) => event.id === id);
   if (!item) return;
   const host = item.ownerName || item.hostName || "Club Society Host";
-  openPrefilledMessage(host, `I wanted to ask about ${item.name} on ${item.date || "the event date"}.`);
+  if (!item.ownerEmail && !item.hostEmail) {
+    showMemberSafetyStatus("Use the event contact information or the Contact page in Settings to reach the organizer.");
+    return;
+  }
+  openPrefilledMessage(host, `I wanted to ask about ${item.name} on ${item.date || "the event date"}.`, item.ownerEmail || item.hostEmail);
 }
 
 function messageStaticEventHost(label) {
-  openPrefilledMessage("Club Society Host", `I wanted to ask about ${label || "this event"}.`);
+  showMemberSafetyStatus(`For questions about ${label || "this event"}, open Contact in Settings.`);
 }
 
 function eventCard(event) {

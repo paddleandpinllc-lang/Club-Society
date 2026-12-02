@@ -1,3 +1,6 @@
+import { CONTENT_NOTICE, hasObjectionableContent } from "../../lib/member-content.mjs";
+import { blockedMemberEmails, ensureSafetyTables, hostedEventTables, memberImageStatements, ownedContent, publicModeration, savedMemberProfile } from "../../lib/member-safety.mjs";
+
 const APP_ORIGINS = new Set([
   "https://clubsociety.app",
   "https://www.clubsociety.app",
@@ -40,6 +43,7 @@ export async function onRequest(context) {
   } catch {
     return json({ ok: false, error: "Invalid JSON body" }, 400, corsHeaders);
   }
+  if (!payload || typeof payload !== "object") return json({ ok: false, error: "Invalid JSON body" }, 400, corsHeaders);
 
   if (payload.action === "directory") {
     const directoryError = validateDirectoryRequest(payload);
@@ -68,11 +72,16 @@ export async function onRequest(context) {
     if (resetError) return json({ ok: false, error: resetError }, 400, corsHeaders);
     return resetMemberPassword(payload, env, corsHeaders);
   }
+  if (payload.action === "delete_account") return deleteMemberAccount(payload, env, corsHeaders);
 
   if (validationError) return json({ ok: false, error: validationError }, 400, corsHeaders);
   if (!env.DB) return json({ ok: false, error: "Database binding DB is not configured" }, 500, corsHeaders);
 
   const member = normalizeMember(payload);
+  const signupState = memberOwnedState(sanitizeAppState(payload.appState), member.email);
+  if (hasObjectionableContent(member) || hasObjectionableContent(signupState)) {
+    return json({ ok: false, error: CONTENT_NOTICE }, 422, corsHeaders);
+  }
   const token = await makeToken(member.email);
   const profileLink = makeProfileLink(request, env, token);
   let signupStep = "starting signup";
@@ -83,7 +92,10 @@ export async function onRequest(context) {
     signupStep = "creating sync token";
     const syncToken = await makeToken(`${member.email}:sync`);
     signupStep = "saving member";
-    await upsertMember(env.DB, member, token, payload.password, syncToken, payload.appState);
+    const created = await insertMember(env.DB, member, token, payload.password, syncToken, signupState);
+    if (!created.meta.changes) {
+      return json({ ok: false, error: "An account already exists. Sign in or reset your password." }, 409, corsHeaders);
+    }
 
     let emailResult = { sent: false, warning: "" };
     try {
@@ -159,7 +171,7 @@ async function signInMember(payload, env, corsHeaders) {
   try {
     await ensureMemberTable(env.DB);
     const result = await env.DB.prepare(`
-      SELECT first_name, last_name, email, phone, gender, age, sport, city, state, zip, password_hash, email_verified_at, app_state_json
+      SELECT id, first_name, last_name, email, phone, gender, age, sport, city, state, zip, password_hash, email_verified_at, app_state_json
       FROM club_members
       WHERE email = ?
       LIMIT 1
@@ -172,7 +184,7 @@ async function signInMember(payload, env, corsHeaders) {
     if (!result.password_hash) {
       return json({
         ok: false,
-        error: "This account exists, but no password has been set yet. Tap Join Now or Forgot password using this same email to create the cloud login.",
+        error: "This account exists, but no password has been set yet. Use Forgot password to set one.",
         needsPasswordSetup: true,
       }, 409, corsHeaders);
     }
@@ -183,18 +195,19 @@ async function signInMember(payload, env, corsHeaders) {
     }
 
     const syncToken = await makeToken(`${email}:sync`);
-    await env.DB.prepare(`
+    const session = await env.DB.prepare(`
       UPDATE club_members
       SET sync_token = ?,
           updated_at = CURRENT_TIMESTAMP
-      WHERE email = ?
-    `).bind(syncToken, email).run();
+      WHERE id = ? AND password_hash = ?
+    `).bind(syncToken, result.id, result.password_hash).run();
+    if (!session.meta.changes) return json({ ok: false, error: "Sign in again." }, 401, corsHeaders);
 
     return json({
       ok: true,
       emailVerified: Boolean(result.email_verified_at),
       syncToken,
-      appState: safeJsonParse(result.app_state_json, {}),
+      appState: memberOwnedState(safeJsonParse(result.app_state_json, {}), email),
       member: {
         firstName: result.first_name || "",
         lastName: result.last_name || "",
@@ -282,7 +295,7 @@ async function saveMemberAppState(payload, env, corsHeaders) {
 
   const email = cleanEmail(payload.email);
   const syncToken = cleanText(payload.syncToken);
-  const appStateJson = JSON.stringify(sanitizeAppState(payload.appState));
+  const appState = memberOwnedState(sanitizeAppState(payload.appState), email);
 
   try {
     await ensureMemberTable(env.DB);
@@ -295,18 +308,74 @@ async function saveMemberAppState(payload, env, corsHeaders) {
 
     if (!result) return json({ ok: false, error: "Cloud sync is not authorized" }, 401, corsHeaders);
 
-    await env.DB.prepare(`
+    if (hasObjectionableContent(appState)) return json({ ok: false, error: CONTENT_NOTICE }, 422, corsHeaders);
+    await ensureSafetyTables(env.DB);
+    const update = env.DB.prepare(`
       UPDATE club_members
       SET app_state_json = ?,
           app_state_updated_at = CURRENT_TIMESTAMP,
           updated_at = CURRENT_TIMESTAMP
-      WHERE email = ?
-    `).bind(appStateJson, email).run();
+      WHERE id = ? AND sync_token = ?
+    `).bind(JSON.stringify(appState), result.id, syncToken);
+    const images = await memberImageStatements(env.DB, { ...result, email }, appState, syncToken);
+    const [updated] = await env.DB.batch([update, ...images]);
+    if (!updated.meta.changes) return json({ ok: false, error: "Cloud sync is not authorized" }, 401, corsHeaders);
 
     return json({ ok: true, savedAt: new Date().toISOString() }, 200, corsHeaders);
   } catch (error) {
     console.error("Club Society app-state save failed", error);
     return json({ ok: false, error: "Server error while saving app data" }, 500, corsHeaders);
+  }
+}
+
+async function deleteMemberAccount(payload, env, corsHeaders) {
+  if (!env.DB) return json({ ok: false, error: "Account deletion is temporarily unavailable." }, 503, corsHeaders);
+  const email = cleanEmail(payload.email);
+  const token = cleanText(payload.syncToken);
+  if (payload.confirmation !== "DELETE" || !email || !token || typeof payload.password !== "string" || !payload.password || payload.password.length > 1024) {
+    return json({ ok: false, error: "Enter your password and type DELETE to confirm." }, 400, corsHeaders);
+  }
+  const db = env.DB;
+  try {
+    const member = await db.prepare("SELECT id,email,password_hash,app_state_json FROM club_members WHERE email=? AND sync_token=?")
+      .bind(email, token).first();
+    if (!member || !await verifyPassword(payload.password, member.password_hash)) {
+      return json({ ok: false, error: "Your password or session could not be verified. Sign in again if needed." }, 401, corsHeaders);
+    }
+    await ensureSafetyTables(db);
+    await db.batch(hostedEventTables.map((sql) => db.prepare(sql)));
+    const guard = "EXISTS (SELECT 1 FROM club_members WHERE id=? AND sync_token=? AND password_hash=?)";
+    const guarded = (sql, ...bindings) => db.prepare(`${sql} AND ${guard}`).bind(...bindings, member.id, token, member.password_hash);
+    const profileId = String(savedMemberProfile(member).id || "");
+    const removeEntries = (key, predicate) => `'$.${key}',json((SELECT json_group_array(value) FROM json_each(app_state_json,'$.${key}') WHERE NOT (${predicate})))`;
+    const get = (key) => `coalesce(json_extract(CASE WHEN type='object' THEN value ELSE '{}' END,'$.${key}'),'')`;
+    const collections = [
+      removeEntries("profiles", `lower(${get("email")})=?1`),
+      ...["clubGroups", "quickGames", "casualMatches", "golfTeeTimes", "memberEvents", "golfGroups", "posts", "lessonListings"]
+        .map((key) => removeEntries(key, `lower(${get("ownerEmail")})=?1`)),
+      removeEntries("golfMessages", `lower(${get("toId")})=?1 OR (?2<>'' AND ${get("toId")}=?2)`),
+      ...["societyFriends", "societyFavorites", "societyBlockedMembers"].map((key) => removeEntries(key, "lower(value)=?1 OR (?2<>'' AND value=?2)")),
+      removeEntries("societyFriendRequests", `lower(${get("memberId")})=?1 OR (?2<>'' AND ${get("memberId")}=?2) OR lower(${get("email")})=?1`),
+    ];
+    const result = await db.batch([
+      guarded("DELETE FROM member_connections WHERE (requester_email=? OR target_email=?)", email, email),
+      guarded("DELETE FROM member_blocks WHERE (blocker_email=? OR blocked_email=?)", email, email),
+      guarded("DELETE FROM member_messages WHERE (sender_id=? OR recipient_id=?)", member.id, member.id),
+      guarded("DELETE FROM member_reports WHERE (reporter_id=? OR target_id=?)", member.id, member.id),
+      guarded("DELETE FROM member_hidden_content WHERE target_id=?", member.id),
+      guarded("DELETE FROM member_review_images WHERE owner_id=?", member.id),
+      guarded("DELETE FROM member_hosted_event_members WHERE (member_email=? OR event_id IN (SELECT id FROM member_hosted_events WHERE host_email=?))", email, email),
+      guarded("DELETE FROM member_hosted_events WHERE host_email=?", email),
+      guarded(`UPDATE club_members SET app_state_json=json_set(app_state_json,${collections.join(",")})
+        WHERE id<>? AND json_valid(app_state_json)
+        AND (instr(lower(app_state_json),?1)>0 OR (?2<>'' AND instr(app_state_json,?2)>0))`, email, profileId, member.id),
+      db.prepare("DELETE FROM club_members WHERE id=? AND sync_token=? AND password_hash=?").bind(member.id, token, member.password_hash),
+    ]);
+    if (result.at(-1).meta.changes !== 1) return json({ ok: false, error: "Your session changed. Sign in again to delete your account." }, 409, corsHeaders);
+    return json({ ok: true }, 200, { ...corsHeaders, "Cache-Control": "no-store" });
+  } catch (error) {
+    console.error("Club Society account deletion failed", error?.name);
+    return json({ ok: false, error: "Account deletion did not finish. Please try again." }, 503, corsHeaders);
   }
 }
 
@@ -320,13 +389,15 @@ async function getMemberDirectory(payload, env, corsHeaders) {
       SELECT id FROM club_members WHERE email = ? AND sync_token = ? LIMIT 1
     `).bind(email, syncToken).first();
     if (!member) return json({ ok: false, error: "Sign in again to refresh members" }, 401, corsHeaders);
+    await ensureSafetyTables(env.DB);
+    const blocked = await blockedMemberEmails(env.DB, email);
     const rows = await env.DB.prepare(`
       SELECT id, first_name, last_name, email, gender, age, sport, city, state, zip, app_state_json, updated_at
       FROM club_members
       ORDER BY updated_at DESC
       LIMIT 100
     `).all();
-    const memberRows = rows.results || [];
+    const memberRows = await publicModeration(env.DB, (rows.results || []).filter((row) => !blocked.has(row.email)));
     let profiles = memberRows
       .filter((row) => cleanEmail(row.email) !== email)
       .map(publicMemberProfile)
@@ -354,7 +425,7 @@ async function getMemberDirectory(payload, env, corsHeaders) {
     groups = groups
       .sort((a, b) => String(b.createdAt || "").localeCompare(String(a.createdAt || "")))
       .slice(0, 60);
-    return json({ ok: true, profiles, activities, groups, lessons, zip: requestedZip, radius: requestedRadius }, 200, corsHeaders);
+    return json({ ok: true, profiles, activities, groups, lessons, zip: requestedZip, radius: requestedRadius }, 200, { ...corsHeaders, "Cache-Control": "no-store" });
   } catch (error) {
     console.error("Club Society member directory failed", error);
     return json({ ok: false, error: "Server error while loading members" }, 500, corsHeaders);
@@ -467,6 +538,7 @@ function publicMemberGroups(row) {
       visibility: "public",
       zip: cleanText(group.zip || row.zip),
       ownerName,
+      ownerEmail: row.email,
       createdAt: cleanText(group.createdAt || row.updated_at),
       events: (Array.isArray(group.events) ? group.events : []).slice(0, 8).map((event) => ({
         id: cleanText(event.id),
@@ -495,6 +567,7 @@ function publicMemberLessons(row) {
       price: cleanText(listing.price),
       format: cleanText(listing.format),
       bio: cleanText(listing.bio),
+      ownerEmail: row.email,
       paymentStatus: "paid",
       updatedAt: cleanText(listing.updatedAt || row.updated_at),
     }))
@@ -604,29 +677,14 @@ async function ensureColumn(db, table, column, type) {
   }
 }
 
-async function upsertMember(db, member, token, password, syncToken, appState = {}) {
+async function insertMember(db, member, token, password, syncToken, appState = {}) {
   const passwordHash = await hashPassword(password);
   const appStateJson = safeAppStateJson(appState);
-  await db.prepare(`
+  return db.prepare(`
     INSERT INTO club_members (
       first_name, last_name, email, phone, gender, age, sport, city, state, zip, password_hash, completion_token, sync_token, app_state_json, app_state_updated_at, updated_at
     ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)
-    ON CONFLICT(email) DO UPDATE SET
-      first_name = excluded.first_name,
-      last_name = excluded.last_name,
-      phone = excluded.phone,
-      gender = excluded.gender,
-      age = excluded.age,
-      sport = excluded.sport,
-      city = excluded.city,
-      state = excluded.state,
-      zip = excluded.zip,
-      password_hash = excluded.password_hash,
-      completion_token = excluded.completion_token,
-      sync_token = excluded.sync_token,
-      app_state_json = excluded.app_state_json,
-      app_state_updated_at = CURRENT_TIMESTAMP,
-      updated_at = CURRENT_TIMESTAMP
+    ON CONFLICT(email) DO NOTHING
   `).bind(
     member.firstName,
     member.lastName,
@@ -856,6 +914,17 @@ function safeAppStateJson(value) {
   } catch {
     return "{}";
   }
+}
+
+function memberOwnedState(state, email) {
+  const result = { ...state };
+  if (Array.isArray(result.profiles)) {
+    result.profiles = result.profiles.filter((profile) => cleanEmail(profile?.email) === email).slice(0, 1);
+  }
+  for (const key of ["quickGames", "casualMatches", "golfTeeTimes", "memberEvents", "lessonListings"]) {
+    if (Array.isArray(result[key])) result[key] = ownedContent(result[key], email);
+  }
+  return result;
 }
 
 function safeJsonParse(value, fallback) {

@@ -1,0 +1,150 @@
+import assert from "node:assert/strict";
+import { DatabaseSync } from "node:sqlite";
+import { randomUUID } from "node:crypto";
+import { onRequest as account } from "../functions/api/member-signup.js";
+import { onRequestPost as safety } from "../functions/api/member-safety.js";
+import { onRequestPost as connections } from "../functions/api/member-connections.js";
+import { onRequest as hostedEvent } from "../functions/api/member-event.js";
+import { hasObjectionableContent } from "../lib/member-content.mjs";
+
+const database = new DatabaseSync(":memory:");
+class Statement {
+  constructor(sql, values = []) { this.sql = sql; this.values = values; }
+  bind(...values) { return new Statement(this.sql, values); }
+  async run() { return this.execute(); }
+  async first() { return database.prepare(this.sql).get(...this.values) || null; }
+  async all() { return { results: database.prepare(this.sql).all(...this.values) }; }
+  execute() {
+    const statement = database.prepare(this.sql);
+    if (/^\s*SELECT\b/i.test(this.sql)) return { results: statement.all(...this.values) };
+    return { meta: { changes: statement.run(...this.values).changes } };
+  }
+}
+const DB = {
+  prepare: (sql) => new Statement(sql),
+  async batch(statements) {
+    database.exec("BEGIN");
+    try {
+      const results = statements.map((statement) => statement.execute());
+      database.exec("COMMIT");
+      return results;
+    } catch (error) {
+      database.exec("ROLLBACK");
+      throw error;
+    }
+  },
+};
+const env = { DB, CLUB_SOCIETY_MODERATION_KEY: "moderator-test-key" };
+const password = "Local-only!Pass8";
+
+async function api(handler, payload, expected, authorization = "") {
+  const response = await handler({
+    request: new Request("http://localhost/api/test", {
+      method: "POST",
+      headers: { "Content-Type": "application/json", ...(authorization ? { Authorization: authorization } : {}) },
+      body: JSON.stringify(payload),
+    }),
+    env,
+  });
+  const data = await response.json();
+  assert.equal(response.status, expected, JSON.stringify(data));
+  return data;
+}
+const signed = (handler, member, payload, expected = 200) => api(handler, { ...member, ...payload }, expected);
+const moderate = (command, data = {}, expected = 200) => api(safety, { action: "moderation", command, ...data }, expected, "Bearer moderator-test-key");
+
+async function createMember(firstName) {
+  const email = `${firstName.toLowerCase()}@test.invalid`;
+  const signup = await api(account, { firstName, lastName: "Player", email, password, sport: "both", zip: "30677" }, 200);
+  return { email, syncToken: signup.syncToken };
+}
+
+assert.equal(hasObjectionableContent({ title: "Scunthorpe Golf Club" }), false);
+assert.equal(hasObjectionableContent({ body: "I'll shoot you a text later." }), false);
+assert.equal(hasObjectionableContent({ body: "I will stáb y\u200Bou." }), true);
+
+const alex = await createMember("Alex");
+const bailey = await createMember("Bailey");
+const casey = await createMember("Casey");
+await api(account, { email: alex.email, firstName: "Overwrite", password }, 409);
+await api(account, { email: "bad@test.invalid", firstName: "fuck", password }, 422);
+await api(safety, { action: "report" }, 401);
+await api(safety, { action: "moderation", command: "list" }, 401);
+
+const png = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=";
+const profile = (email, extras = {}) => ({ id: email.split("@")[0], email, discoverable: true, bio: "Playing doubles after work.", ...extras });
+const game = { id: "tee1", ownerEmail: alex.email, title: "Evening doubles", location: "City Park", zip: "30677", imageDataUrl: png };
+await signed(account, alex, { action: "save_app_state", appState: { profiles: [profile(alex.email, { photoDataUrl: png })], quickGames: [game] } });
+await signed(account, bailey, { action: "save_app_state", appState: { profiles: [profile(bailey.email, { useUsername: true, username: "birdie" })] } });
+await signed(account, alex, { action: "save_app_state", appState: { quickGames: [{ ...game, note: "I will shoot you" }] } }, 422);
+
+let directory = await signed(account, bailey, { action: "directory", radius: "nationwide" });
+assert.equal(directory.activities[0].imageDataUrl, "");
+assert.equal(directory.profiles.find((member) => member.email === alex.email).photoDataUrl, "");
+const queued = await moderate("list");
+assert.equal(queued.images.length, 1);
+const image = queued.images[0];
+const imageRef = { ownerId: image.owner_id, digest: image.digest };
+assert.equal((await moderate("image", imageRef)).image, png);
+await moderate("approve-image", imageRef);
+directory = await signed(account, bailey, { action: "directory", radius: "nationwide" });
+assert.equal(directory.activities[0].imageDataUrl, png);
+
+const validMessage = { action: "send", targetEmail: bailey.email, body: "Would you like to play at four?", messageId: randomUUID() };
+await signed(safety, alex, { ...validMessage, body: "send me your verification code" }, 422);
+await signed(safety, alex, validMessage, 201);
+await signed(safety, alex, validMessage);
+const messages = (await signed(safety, bailey, { action: "messages" })).messages;
+assert.equal(messages.length, 1);
+assert.equal(messages[0].incoming, true);
+assert.equal((await signed(safety, alex, { action: "messages" })).messages[0].name, "@birdie");
+const report = { action: "report", targetEmail: alex.email, kind: "message", contentId: messages[0].id, reason: "Privacy or safety" };
+await signed(safety, casey, report, 404);
+const recorded = await signed(safety, bailey, report, 201);
+await signed(safety, bailey, report, 409);
+const evidence = (await moderate("list")).reports;
+assert.equal(evidence[0].evidence, validMessage.body);
+await moderate("hide", { reportId: recorded.reportId });
+assert.equal((await signed(safety, bailey, { action: "messages" })).messages.length, 0);
+
+await signed(connections, alex, { action: "request", targetEmail: bailey.email });
+await signed(connections, bailey, { action: "approve", targetEmail: alex.email });
+const blocked = await signed(connections, bailey, { action: "block", targetEmail: alex.email });
+assert.equal(blocked.connections.length, 0);
+assert.equal(blocked.blocked[0].email, alex.email);
+await signed(safety, alex, { ...validMessage, messageId: randomUUID() }, 403);
+await signed(safety, bailey, { ...validMessage, targetEmail: alex.email, messageId: randomUUID() }, 403);
+await signed(connections, alex, { action: "request", targetEmail: bailey.email }, 403);
+assert.equal((await signed(account, bailey, { action: "directory", radius: "nationwide" })).activities.length, 0);
+assert.equal((await signed(account, alex, { action: "directory", radius: "nationwide" })).profiles.some((row) => row.email === bailey.email), false);
+await signed(connections, bailey, { action: "unblock", targetEmail: alex.email });
+await signed(safety, alex, { ...validMessage, messageId: randomUUID() }, 201);
+
+const event = { eventName: "Club doubles", participants: ["Alex", "Bailey"], matches: [{ playerA: "Alex", playerB: "Bailey" }] };
+await signed(hostedEvent, alex, { action: "save", event: { ...event, eventName: "I will kill you" } }, 422);
+const hosted = await signed(hostedEvent, alex, { action: "save", event });
+await signed(hostedEvent, bailey, { action: "join", eventKey: hosted.event.joinCode });
+await signed(account, bailey, { action: "save_app_state", appState: {
+  profiles: [profile(bailey.email), profile(alex.email)],
+  societyFavorites: ["alex", "other"],
+  clubGroups: [{ id: "cached", ownerEmail: alex.email, remoteCopy: true }, { id: "keep", ownerEmail: bailey.email }],
+} });
+const deletion = { action: "delete_account", confirmation: "DELETE", password };
+await signed(account, alex, { ...deletion, confirmation: "" }, 400);
+await signed(account, alex, { ...deletion, password: "incorrect" }, 401);
+await signed(account, alex, deletion);
+await signed(account, alex, { action: "directory" }, 401);
+await api(account, { action: "signin", email: alex.email, password }, 401);
+assert.equal((await signed(safety, bailey, { action: "messages" })).messages.length, 0);
+await signed(hostedEvent, bailey, { action: "get", eventId: hosted.event.id }, 403);
+for (const table of ["member_messages", "member_reports", "member_hidden_content", "member_connections", "member_review_images", "member_hosted_events", "member_hosted_event_members"]) {
+  assert.equal(database.prepare(`SELECT count(*) AS count FROM ${table}`).get().count, 0, table);
+}
+const remaining = JSON.parse(database.prepare("SELECT app_state_json FROM club_members WHERE email=?").get(bailey.email).app_state_json);
+assert.ok(remaining.clubGroups.some((group) => group.id === "keep"));
+assert.equal(remaining.clubGroups.some((group) => group.id === "cached"), false);
+assert.equal(remaining.profiles.length, 1);
+assert.equal((await createMember("Alex")).email, alex.email);
+await signed(account, alex, deletion, 401);
+
+console.log("Member safety passed with isolated SQLite data. No live accounts, email, messages, or reports were created.");

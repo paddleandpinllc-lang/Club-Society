@@ -4,12 +4,12 @@
     <meta charset="utf-8">
     <meta name="viewport" content="width=device-width, initial-scale=1">
     <meta name="theme-color" content="#0b2231">
-    <meta name="app-version" content="2026-12-02-policies-1">
+    <meta name="app-version" content="2026-12-02-member-safety-1">
     <title>Club Society</title>
-    <link rel="icon" type="image/png" sizes="32x32" href="/favicon-32.png?v=2026-12-02-policies-1">
-    <link rel="apple-touch-icon" href="/apple-touch-icon.png?v=2026-12-02-policies-1">
-    <link rel="apple-touch-icon" sizes="180x180" href="/apple-touch-icon.png?v=2026-12-02-policies-1">
-    <link rel="manifest" href="/manifest.webmanifest?v=2026-12-02-policies-1">
+    <link rel="icon" type="image/png" sizes="32x32" href="/favicon-32.png?v=2026-12-02-member-safety-1">
+    <link rel="apple-touch-icon" href="/apple-touch-icon.png?v=2026-12-02-member-safety-1">
+    <link rel="apple-touch-icon" sizes="180x180" href="/apple-touch-icon.png?v=2026-12-02-member-safety-1">
+    <link rel="manifest" href="/manifest.webmanifest?v=2026-12-02-member-safety-1">
     <script>
       const localMemberPreviewHost = ["localhost", "127.0.0.1"].includes(window.location.hostname.toLowerCase()) && new URLSearchParams(window.location.search).has("member-preview");
       if (["clubsociety.app", "www.clubsociety.app", "club-society.pages.dev"].includes(window.location.hostname.toLowerCase()) || localMemberPreviewHost) {
@@ -24,8 +24,9 @@
       .member-host main > .view { display: none !important; }
       .member-host main > #societyApp { display: block !important; }
     </style>
-    <link rel="stylesheet" href="styles.css?v=2026-12-02-policies-1">
+    <link rel="stylesheet" href="styles.css?v=2026-12-02-member-safety-1">
     <link rel="stylesheet" href="/policies.css">
+    <link rel="stylesheet" href="/member-safety.css?v=2026-12-02-member-safety-1">
   </head>
   <body>
     <aside class="sidebar">
@@ -190,6 +191,8 @@
               </div>
               <button class="society-icon-button society-menu-button" data-society-tab="settings" type="button" aria-label="Settings"><i></i><i></i><i></i></button>
             </header>
+
+            <p id="memberSafetyStatus" class="member-safety-status" role="status" hidden></p>
 
             <section class="society-hero-card society-public-hero">
               <div class="society-hero-glow" aria-hidden="true"></div>
@@ -514,7 +517,7 @@
                       <span><strong>Open to a sporting spark?</strong> I&rsquo;m interested in the Club Society pickleball or golf dating experience.</span>
                     </label>
                     <button class="primary" data-profile-save type="button">Save Profile</button>
-                    <p class="meta">A profile photo is required before messaging or posting events.</p>
+                    <p class="meta">Add a profile photo to message or post events. Other members can see uploaded photos after review.</p>
                   </form>
                 </article>
 
@@ -587,7 +590,7 @@
                   <div class="form-pair"><input name="contactName" placeholder="Contact name" required><input name="contactEmail" type="email" placeholder="Contact email" required></div>
                   <div class="form-pair"><input name="contactPhone" type="tel" placeholder="Contact phone"><input name="cost" placeholder="Cost, donation, or Free" required></div>
                   <textarea name="note" rows="3" placeholder="What should members know?"></textarea>
-                  <label class="event-photo-field"><span>Add an event image <small>Optional. We will use the matching sport placeholder if omitted.</small></span><input name="eventImage" type="file" accept="image/*"></label>
+                  <label class="event-photo-field"><span>Add an event image <small>Optional. Members see the sport placeholder until the image passes review.</small></span><input name="eventImage" type="file" accept="image/*"></label>
                   <button class="primary" type="submit">Publish Event</button>
                 </form>
               </section>
@@ -616,7 +619,7 @@
                   </div>
                   <textarea name="note" rows="2" placeholder="Skill level, singles/doubles, how many needed..."></textarea>
                   <label class="event-photo-field">
-                    <span>Add an event image <small>Optional. We will use the pickleball placeholder if omitted.</small></span>
+                    <span>Add an event image <small>Optional. Members see the pickleball placeholder until the image passes review.</small></span>
                     <input name="eventImage" type="file" accept="image/*">
                   </label>
                   <button class="primary" type="submit">Post Game</button>
@@ -933,7 +936,7 @@
                   </div>
                   <textarea name="note" rows="2" placeholder="Cancellation, pace, handicap fit, walking/riding..."></textarea>
                   <label class="event-photo-field">
-                    <span>Add an event image <small>Optional. We will use the golf placeholder if omitted.</small></span>
+                    <span>Add an event image <small>Optional. Members see the golf placeholder until the image passes review.</small></span>
                     <input name="eventImage" type="file" accept="image/*">
                   </label>
                   <button class="primary" type="submit">Post Tee Time</button>
@@ -1040,7 +1043,7 @@
                   <p class="composer-help"><a href="mailto:feedback@clubsociety.com">Having issues? Contact us</a></p>
                   <input name="to" list="memberSuggestionList" placeholder="To: start typing a member name" autocomplete="off" required>
                   <datalist id="memberSuggestionList"></datalist>
-                  <textarea name="body" rows="3" placeholder="Can you make 4:10 at Lane Creek?" required></textarea>
+                  <textarea name="body" rows="3" maxlength="2000" placeholder="Can you make 4:10 at Lane Creek?" required></textarea>
                   <button class="primary" type="submit">Send Message</button>
                 </form>
                 <div id="golfMessageList" class="society-stack"></div>
@@ -1066,13 +1069,20 @@
                 <p class="eyebrow">Settings + legal</p>
                 <h3>Settings and support</h3>
                 <div class="society-settings-list">
-+                  <a href="/privacy.html">Privacy Policy</a>
+                  <a href="/privacy.html">Privacy Policy</a>
                   <a href="/terms.html">Terms of Use</a>
                   <a href="/community-guidelines.html">Community Guidelines</a>
                   <a href="/safety.html">Location and Safety Notice</a>
                   <a href="/contact.html">Contact Club Society</a>
+                  <button data-safety-member-only data-blocked-settings type="button">Blocked members</button>
                   <button data-logout type="button">Log Out</button>
+                  <button data-safety-member-only data-delete-account class="member-danger" type="button">Delete account</button>
                 </div>
+                <section class="member-safety-settings" id="memberBlockedSettings" hidden>
+                  <h4>Blocked members</h4>
+                  <p>Blocking removes the connection and hides messages and member content in both directions.</p>
+                  <div id="memberBlockedList" class="society-stack"></div>
+                </section>
                 <div class="society-legal-copy">
                   <strong>Club Society by Paddle + Pin</strong>
                   <p><a href="mailto:feedback@clubsociety.com">feedback@clubsociety.com</a></p>
@@ -1097,6 +1107,58 @@
                 </div>
               </section>
             </div>
+
+            <dialog class="member-safety-dialog" id="memberReportDialog" aria-labelledby="memberReportTitle">
+              <form id="memberReportForm">
+                <h3 id="memberReportTitle">Report a member or content</h3>
+                <p id="memberReportSubject"></p>
+                <label>Reason
+                  <select name="reason" required>
+                    <option value="">Choose a reason</option>
+                    <option>Harassment or threats</option><option>Hate or discrimination</option>
+                    <option>Explicit content</option><option>Spam or scam</option>
+                    <option>Privacy or safety</option><option>Other</option>
+                  </select>
+                </label>
+                <label>What happened? <small>Optional</small>
+                  <textarea name="details" maxlength="1500" rows="4"></textarea>
+                </label>
+                <p class="safety-inline-status" role="status" hidden></p>
+                <div class="member-safety-actions">
+                  <button type="button" data-close-safety-dialog>Cancel</button>
+                  <button type="submit" class="primary">Submit report</button>
+                </div>
+              </form>
+            </dialog>
+
+            <dialog class="member-safety-dialog" id="memberBlockDialog" aria-labelledby="memberBlockTitle">
+              <form id="memberBlockForm">
+                <h3 id="memberBlockTitle">Block this member?</h3>
+                <p>You will no longer see each other’s profiles, posts, or messages. You can unblock the member in Settings.</p>
+                <div class="member-safety-actions">
+                  <button type="button" data-close-safety-dialog>Cancel</button>
+                  <button type="submit" class="primary">Confirm block</button>
+                </div>
+              </form>
+            </dialog>
+
+            <dialog class="member-safety-dialog" id="deleteAccountDialog" aria-labelledby="deleteAccountTitle">
+              <form id="deleteAccountForm">
+                <h3 id="deleteAccountTitle">Permanently delete your account?</h3>
+                <p>This deletes your Club Society profile, posts, messages, and events you host in the app. You will be signed out. Event and waiver records kept separately may be retained. This cannot be undone.</p>
+                <label>Current password
+                  <input name="password" type="password" autocomplete="current-password" required>
+                </label>
+                <label>Type DELETE to confirm
+                  <input name="confirmation" type="text" pattern="DELETE" autocomplete="off" required>
+                </label>
+                <p class="safety-inline-status" role="status" hidden></p>
+                <div class="member-safety-actions">
+                  <button type="button" data-close-safety-dialog>Cancel</button>
+                  <button type="submit" class="member-danger">Permanently delete account</button>
+                </div>
+              </form>
+            </dialog>
 
             <div class="place-map-modal" id="placeMapModal" hidden aria-hidden="true">
               <button class="place-map-backdrop" data-place-map-close type="button" aria-label="Close map"></button>
@@ -1918,7 +1980,7 @@
       </section>
     </div>
 
-    <script src="app.js?v=2026-12-02-policies-1"></script>
+    <script src="app.js?v=2026-12-02-member-safety-1"></script>
   </body>
 </html>
 
