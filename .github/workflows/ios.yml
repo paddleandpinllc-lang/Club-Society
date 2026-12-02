@@ -2,6 +2,11 @@ name: Club Society iOS
 
 on:
   workflow_dispatch:
+    inputs:
+      upload_to_testflight:
+        type: boolean
+        description: Sign and upload to TestFlight
+        default: false
   push:
     branches: [main]
     paths:
@@ -13,6 +18,7 @@ permissions:
 
 jobs:
   archive:
+    if: ${{ !inputs.upload_to_testflight }}
     runs-on: macos-26
     timeout-minutes: 20
     steps:
@@ -38,3 +44,62 @@ jobs:
           name: ClubSociety-unsigned
           path: ${{ runner.temp }}/ClubSociety-unsigned.zip
           if-no-files-found: error
+
+  testflight:
+    if: ${{ github.event_name == 'workflow_dispatch' && inputs.upload_to_testflight }}
+    runs-on: macos-26
+    timeout-minutes: 25
+    environment: club-society-testflight-release
+    concurrency:
+      group: club-society-testflight-upload
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          persist-credentials: false
+      - name: Archive the iPhone app
+        run: |
+          xcodebuild -version
+          sdk="$(xcrun --sdk iphoneos --show-sdk-version)"
+          test "${sdk%%.*}" -ge 26
+          xcodebuild -project ios/ClubSociety.xcodeproj -scheme ClubSociety \
+            -configuration Release -destination 'generic/platform=iOS' \
+            -archivePath "$RUNNER_TEMP/ClubSociety.xcarchive" \
+            CURRENT_PROJECT_VERSION="$GITHUB_RUN_NUMBER" \
+            DEVELOPMENT_TEAM=P6S7NPY9X3 CODE_SIGN_STYLE=Automatic \
+            CODE_SIGN_IDENTITY=- AD_HOC_CODE_SIGNING_ALLOWED=YES archive
+          app="$RUNNER_TEMP/ClubSociety.xcarchive/Products/Applications/ClubSociety.app"
+          test -x "$app/ClubSociety"
+          test -f "$app/Assets.car"
+          plutil -lint "$app/Info.plist" "$app/PrivacyInfo.xcprivacy"
+      - name: Sign for App Store Connect and upload
+        env:
+          ASC_PRIVATE_KEY: ${{ secrets.ASC_PRIVATE_KEY }}
+          ASC_KEY_ID: ${{ vars.ASC_KEY_ID }}
+          ASC_ISSUER_ID: ${{ vars.ASC_ISSUER_ID }}
+        run: |
+          : "${ASC_PRIVATE_KEY:?App Store Connect signing key is missing}"
+          : "${ASC_KEY_ID:?App Store Connect key ID is missing}"
+          : "${ASC_ISSUER_ID:?App Store Connect issuer ID is missing}"
+          umask 077
+          auth_dir="$(mktemp -d "$RUNNER_TEMP/asc.XXXXXXXX")"
+          trap 'rm -f "$auth_dir/AuthKey.p8" "$auth_dir/ExportOptions.plist"; rmdir "$auth_dir"' EXIT
+          printf '%s\n' "$ASC_PRIVATE_KEY" > "$auth_dir/AuthKey.p8"
+          unset ASC_PRIVATE_KEY
+          cat > "$auth_dir/ExportOptions.plist" <<'PLIST'
+          <?xml version="1.0" encoding="UTF-8"?>
+          <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+          <plist version="1.0">
+          <dict>
+            <key>method</key><string>app-store-connect</string>
+            <key>destination</key><string>upload</string>
+            <key>teamID</key><string>P6S7NPY9X3</string>
+            <key>signingStyle</key><string>automatic</string>
+            <key>manageAppVersionAndBuildNumber</key><false/>
+          </dict>
+          </plist>
+          PLIST
+          plutil -lint "$auth_dir/ExportOptions.plist"
+          xcodebuild -exportArchive -archivePath "$RUNNER_TEMP/ClubSociety.xcarchive" \
+            -exportPath "$RUNNER_TEMP/TestFlight" -exportOptionsPlist "$auth_dir/ExportOptions.plist" \
+            -allowProvisioningUpdates -authenticationKeyPath "$auth_dir/AuthKey.p8" \
+            -authenticationKeyID "$ASC_KEY_ID" -authenticationKeyIssuerID "$ASC_ISSUER_ID"
