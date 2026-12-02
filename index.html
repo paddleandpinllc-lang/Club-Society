@@ -4,12 +4,12 @@
     <meta charset="utf-8">
     <meta name="viewport" content="width=device-width, initial-scale=1">
     <meta name="theme-color" content="#0b2231">
-    <meta name="app-version" content="2026-12-02-post-edit-1">
+    <meta name="app-version" content="2026-12-02-external-beta-1">
     <title>Club Society</title>
-    <link rel="icon" type="image/png" sizes="32x32" href="/favicon-32.png?v=2026-12-02-post-edit-1">
-    <link rel="apple-touch-icon" href="/apple-touch-icon.png?v=2026-12-02-post-edit-1">
-    <link rel="apple-touch-icon" sizes="180x180" href="/apple-touch-icon.png?v=2026-12-02-post-edit-1">
-    <link rel="manifest" href="/manifest.webmanifest?v=2026-12-02-post-edit-1">
+    <link rel="icon" type="image/png" sizes="32x32" href="/favicon-32.png?v=2026-12-02-external-beta-1">
+    <link rel="apple-touch-icon" href="/apple-touch-icon.png?v=2026-12-02-external-beta-1">
+    <link rel="apple-touch-icon" sizes="180x180" href="/apple-touch-icon.png?v=2026-12-02-external-beta-1">
+    <link rel="manifest" href="/manifest.webmanifest?v=2026-12-02-external-beta-1">
     <script>
       const localMemberPreviewHost = ["localhost", "127.0.0.1"].includes(window.location.hostname.toLowerCase()) && new URLSearchParams(window.location.search).has("member-preview");
       if (["clubsociety.app", "www.clubsociety.app", "club-society.pages.dev"].includes(window.location.hostname.toLowerCase()) || localMemberPreviewHost) {
@@ -24,9 +24,9 @@
       .member-host main > .view { display: none !important; }
       .member-host main > #societyApp { display: block !important; }
     </style>
-    <link rel="stylesheet" href="styles.css?v=2026-12-02-post-edit-1">
+    <link rel="stylesheet" href="styles.css?v=2026-12-02-external-beta-1">
     <link rel="stylesheet" href="/policies.css">
-    <link rel="stylesheet" href="/member-safety.css?v=2026-12-02-post-edit-1">
+    <link rel="stylesheet" href="/member-safety.css?v=2026-12-02-external-beta-1">
   </head>
   <body>
     <aside class="sidebar">
@@ -804,7 +804,7 @@
                   <div class="lesson-signup-intro">
                     <span>Instructor registration</span>
                     <strong>Offer pickleball lessons</strong>
-                    <p>Complete your instructor profile below. A one-time $25 listing fee applies. Updates to the same listing are included.</p>
+                    <p>Tell us about your pickleball instruction. Applications stay private until a listing is approved.</p>
                   </div>
                   <input name="name" placeholder="Instructor or business name" required>
                   <div class="form-pair"><input name="location" placeholder="City or teaching location" required><input name="zip" inputmode="numeric" maxlength="5" pattern="[0-9]{5}" placeholder="ZIP code" required></div>
@@ -813,7 +813,8 @@
                   <div class="form-pair"><input name="levels" placeholder="Levels taught"><input name="price" placeholder="Lesson price or range"></div>
                   <select name="format"><option>Private and group lessons</option><option>Private lessons</option><option>Group clinics</option></select>
                   <textarea name="bio" rows="3" placeholder="Tell players about your instruction and availability" required></textarea>
-                  <button class="primary" type="submit">Continue to $25 Listing Fee</button>
+                  <button class="primary" type="submit">Save instructor profile</button>
+                  <p data-lesson-status role="status" hidden></p>
                 </form>
               </section>
             </div>
@@ -983,7 +984,7 @@
                   <div class="lesson-signup-intro">
                     <span>Instructor registration</span>
                     <strong>Offer golf lessons</strong>
-                    <p>Complete your instructor profile below. A one-time $25 listing fee applies. Updates to the same listing are included.</p>
+                    <p>Tell us about your golf instruction. Applications stay private until a listing is approved.</p>
                   </div>
                   <input name="name" placeholder="Instructor or academy name" required>
                   <div class="form-pair"><input name="location" placeholder="Course, range, or city" required><input name="zip" inputmode="numeric" maxlength="5" pattern="[0-9]{5}" placeholder="ZIP code" required></div>
@@ -992,7 +993,8 @@
                   <div class="form-pair"><input name="levels" placeholder="Players taught"><input name="price" placeholder="Lesson price or range"></div>
                   <select name="format"><option>Private and group lessons</option><option>Private lessons</option><option>Group clinics</option><option>Playing lessons</option></select>
                   <textarea name="bio" rows="3" placeholder="Tell players about your instruction and availability" required></textarea>
-                  <button class="primary" type="submit">Continue to $25 Listing Fee</button>
+                  <button class="primary" type="submit">Save instructor profile</button>
+                  <p data-lesson-status role="status" hidden></p>
                 </form>
               </section>
             </div>
@@ -1101,10 +1103,10 @@
                   <h3>15% off Paddle + Pin. Every order.</h3>
                   <p>Club Society members receive preferred pricing across the online Paddle + Pin store.</p>
                   <div class="member-discount-code"><small>Your member code</small><strong>SOCIETY15</strong></div>
-                  <a class="member-shop-button" href="https://www.paddleandpin.com/discount/SOCIETY15?redirect=/collections/all" target="_blank" rel="noopener">Shop with 15% off &rarr;</a>
+                  <a class="member-shop-button" href="https://paddleandpin.com/" target="_blank" rel="noopener">Visit Paddle + Pin &rarr;</a>
                 </div>
                 <div class="member-shop-benefits">
-                  <article><span>01</span><strong>Member pricing</strong><p>The member discount link applies your code before you browse.</p></article>
+                  <article><span>01</span><strong>Member pricing</strong><p>Enter SOCIETY15 at checkout for your member discount.</p></article>
                   <article><span>02</span><strong>Golf + pickleball style</strong><p>Shop apparel and accessories made for time on and off the court or course.</p></article>
                   <article><span>03</span><strong>Paddle + Pin experience</strong><p>Your Club Society membership connects play, people, and the brand behind it.</p></article>
                 </div>
@@ -1987,7 +1989,7 @@
       </section>
     </div>
 
-    <script src="app.js?v=2026-12-02-post-edit-1"></script>
+    <script src="app.js?v=2026-12-02-external-beta-1"></script>
   </body>
 </html>
 

@@ -1,4 +1,4 @@
-const APP_VERSION = "2026-12-02-post-edit-1";
+const APP_VERSION = "2026-12-02-external-beta-1";
 const CACHE_NAME = `club-society-${APP_VERSION}`;
 const versioned = (path) => `${path}?v=${encodeURIComponent(APP_VERSION)}`;
 const ASSETS = [

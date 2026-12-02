@@ -2118,18 +2118,31 @@ function closeLessonApplications() {
   });
 }
 
-function saveLessonListing(event) {
+async function saveLessonListing(event) {
   event.preventDefault();
   const form = event.currentTarget;
   const sport = form.dataset.lessonForm;
   const data = Object.fromEntries(new FormData(form).entries());
   const profile = currentSocietyProfile();
   const existing = state.lessonListings.find((item) => item.ownerEmail === profile?.email && item.sport === sport);
-  const listing = { ...(existing || {}), ...data, id: existing?.id || newId(), sport, ownerEmail: profile?.email || "", paymentStatus: existing?.paymentStatus || "pending", status: existing?.status || "Pending payment", updatedAt: new Date().toISOString() };
+  if (!profile?.email) return;
+  const published = existing?.paymentStatus === "paid";
+  const listing = {
+    ...(existing || {}), ...data, id: existing?.id || newId(), sport, ownerEmail: profile.email,
+    paymentStatus: existing?.paymentStatus || "pending",
+    status: published ? existing.status || "Published" : "Pending review",
+    updatedAt: new Date().toISOString(),
+  };
   if (existing) Object.assign(existing, listing); else state.lessonListings.unshift(listing);
   saveState();
   renderLessonListings(sport);
-  showSocietyAccountMessage("Your lesson listing is saved as Pending Payment. Secure $25 checkout will open here when the Club Society Stripe account is connected.", "notice");
+  const status = form.querySelector("[data-lesson-status]");
+  status.hidden = false;
+  status.textContent = "Saving your instructor profile…";
+  const synced = await pushMemberCloudState();
+  status.textContent = synced
+    ? (published ? "Your instructor profile was updated." : "Your application was saved for review.")
+    : "Your instructor profile was saved on this device. Reconnect to sync it.";
 }
 
 function renderLessonListings(sport) {
