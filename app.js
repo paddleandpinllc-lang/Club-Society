@@ -74,6 +74,7 @@ const MEMBER_SYNC_KEYS = [
   "casualMatches",
   "quickGames",
   "memberEvents",
+  "memberPostDeletions",
   "posts",
   "golfTeeTimes",
   "golfGroups",
@@ -410,6 +411,9 @@ initializeAuthPanels();
 applyLaunchMode();
 render();
 initProfileCompletionLink();
+window.addEventListener("online", () => {
+  if (state.cloudMemberSync.status === "Cloud sync pending") pushMemberCloudState();
+});
 window.setInterval(() => {
   refreshMemberHostedEvent();
   if (state.activeSocietyTab === "golfMessages" && document.visibilityState === "visible") refreshMemberInbox();
@@ -567,6 +571,7 @@ function normalizeState(data) {
   data.casualMatches = data.casualMatches || [];
   data.casualMatchFilter = data.casualMatchFilter || "all";
   data.quickGames = data.quickGames || [];
+  data.memberPostDeletions = Array.isArray(data.memberPostDeletions) ? data.memberPostDeletions : [];
   data.quickGameFilter = data.quickGameFilter || "all";
   data.courtFilter = data.courtFilter || "all";
   data.courtDistance = ["5", "10", "25", "50", "100", "250"].includes(String(data.courtDistance)) ? String(data.courtDistance) : "";
@@ -642,6 +647,7 @@ function memberCloudSnapshot() {
   });
   const email = state.cloudMemberSync.email.toLowerCase();
   snapshot.profiles = state.profiles.filter((item) => String(item.email || "").toLowerCase() === email);
+  snapshot.memberPostDeletions = state.memberPostDeletions.filter((item) => item?.ownerEmail === email);
   snapshot.savedAt = new Date().toISOString();
   snapshot.schemaVersion = STORAGE_SCHEMA_VERSION;
   return snapshot;
@@ -705,7 +711,7 @@ function canUseMemberCloudSync() {
 }
 
 async function pushMemberCloudState(immediate = false) {
-  if (!canUseMemberCloudSync()) return;
+  if (!canUseMemberCloudSync()) return false;
   clearTimeout(memberCloudSyncTimer);
   const payload = {
     action: "save_app_state",
@@ -721,12 +727,16 @@ async function pushMemberCloudState(immediate = false) {
     });
     const result = await response.json().catch(() => ({}));
     if (!response.ok || !result.ok) throw new Error(result.error || "Cloud sync failed");
+    if (state.cloudMemberSync.token !== payload.syncToken) return false;
     state.cloudMemberSync.lastPushedAt = result.savedAt || new Date().toISOString();
     state.cloudMemberSync.status = immediate ? "Cloud backup saved" : "Synced";
     localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
+    return true;
   } catch {
+    if (state.cloudMemberSync.token !== payload.syncToken) return false;
     state.cloudMemberSync.status = "Cloud sync pending";
     localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
+    return false;
   }
 }
 
@@ -755,8 +765,8 @@ async function refreshMemberDirectory(force = false, activityZip = null, radius 
     if (token !== state.cloudMemberSync.token) return false;
     if (!response.ok || !result.ok) throw new Error(result.error || "Member directory unavailable");
     state.memberDirectory = Array.isArray(result.profiles) ? result.profiles : [];
-    state.memberActivity = Array.isArray(result.activities) ? result.activities : [];
-    state.memberGroups = Array.isArray(result.groups) ? result.groups : [];
+    state.memberActivity = Array.isArray(result.activities) ? result.activities.filter((item) => acceptDirectoryPost(activityPostCollection(item.type), item)) : [];
+    state.memberGroups = Array.isArray(result.groups) ? result.groups.filter((group) => acceptDirectoryPost("clubGroups", group)) : [];
     state.memberLessons = Array.isArray(result.lessons) ? result.lessons : [];
     state.memberActivityZip = requestedZip;
     state.memberActivityRadius = requestedRadius;
@@ -769,17 +779,13 @@ async function refreshMemberDirectory(force = false, activityZip = null, radius 
   }
 }
 
-function mergeMemberCloudState(appState) {
+async function mergeMemberCloudState(appState) {
   if (!appState || typeof appState !== "object") return;
+  const { mergeMemberPostState } = await import(`/lib/member-posts.mjs?v=${encodeURIComponent(APP_VERSION)}`);
   suppressMemberCloudSync = true;
   state.profiles = mergeRecords(state.profiles, appState.profiles, (item) => item.email || item.id);
-  state.clubGroups = mergeRecords(state.clubGroups, appState.clubGroups, (item) => item.id);
-  state.casualMatches = mergeRecords(state.casualMatches, appState.casualMatches, (item) => item.id);
-  state.quickGames = mergeRecords(state.quickGames, appState.quickGames, (item) => item.id);
-  state.memberEvents = mergeRecords(state.memberEvents, appState.memberEvents, (item) => item.id);
+  Object.assign(state, mergeMemberPostState(appState, state));
   state.posts = mergeRecords(state.posts, appState.posts, (item) => item.id);
-  state.golfTeeTimes = mergeRecords(state.golfTeeTimes, appState.golfTeeTimes, (item) => item.id);
-  state.golfGroups = mergeRecords(state.golfGroups, appState.golfGroups, (item) => item.id);
   state.golfMessages = mergeRecords(state.golfMessages, appState.golfMessages, (item) => item.id);
   if (appState.memberHostDrafts && typeof appState.memberHostDrafts === "object") {
     state.memberHostDrafts = { ...state.memberHostDrafts, ...appState.memberHostDrafts };
@@ -1356,7 +1362,7 @@ async function signInSocietyMember(email, password) {
       }
       if (result.member) upsertSocietyProfileFromCompletion(result.member);
       saveCloudMemberCredentials(normalizedEmail, result.syncToken);
-      if (result.appState) mergeMemberCloudState(result.appState);
+      if (result.appState) await mergeMemberCloudState(result.appState);
       state.societySessionEmail = normalizedEmail;
       const signedInProfile = currentSocietyProfile();
       state.memberHomeSport = signedInProfile?.preferredSport || "both";
@@ -1551,6 +1557,13 @@ async function saveResetPassword() {
 }
 
 function handleSocietyAppClick(event) {
+  const postAction = event.target.closest("[data-edit-member-post], [data-delete-member-post]");
+  if (postAction) {
+    const { collection, editMemberPost, deleteMemberPost } = postAction.dataset;
+    if (editMemberPost) openMemberPostEditor(collection, editMemberPost);
+    if (deleteMemberPost) removeMemberPost(collection, deleteMemberPost);
+    return;
+  }
   const safetyAction = event.target.closest("[data-report-kind],[data-safety-block],[data-safety-unblock],[data-blocked-settings],[data-delete-account],[data-close-safety-dialog],[data-message-reply]");
   if (safetyAction) {
     handleMemberSafetyAction(safetyAction);
@@ -1763,12 +1776,6 @@ function handleSocietyAppClick(event) {
   const groupJoinButton = event.target.closest("[data-group-join]");
   if (groupJoinButton) {
     joinClubGroup(groupJoinButton.dataset.groupJoin);
-    return;
-  }
-
-  const groupDeleteButton = event.target.closest("[data-group-delete]");
-  if (groupDeleteButton) {
-    deleteClubGroup(groupDeleteButton.dataset.groupDelete);
     return;
   }
 
@@ -2283,7 +2290,7 @@ function memberDiscoveryItems() {
     ...state.memberEvents.map((item) => ({ ...item, type: "event", sport: String(item.sport || "both").toLowerCase(), zip: item.zip || profileZip })),
   ].filter((item) => !isSampleActivity(item) && canShowMemberContent(item));
   const byId = new Map();
-  [...localItems, ...state.memberActivity].forEach((item) => {
+  [...state.memberActivity, ...localItems].forEach((item) => {
     if (!item?.id) return;
     byId.set(item.id, { ...(byId.get(item.id) || {}), ...item });
   });
@@ -2324,7 +2331,7 @@ function renderMemberDiscovery() {
     const itemPlaceholder = itemSport === "golf" ? "member-golf-placeholder.webp" : "member-pickleball-placeholder.webp";
     const image = String(item.imageDataUrl || "").startsWith("data:image/") ? item.imageDataUrl : itemPlaceholder;
     const owner = item.ownerName ? `Posted by ${publicNameFromString(item.ownerName)}` : "Member post";
-    const timing = [item.day || item.date, formatDisplayTime(item.time)].filter(Boolean).join(" · ") || "Schedule with the host";
+    const timing = [item.date || item.day, formatDisplayTime(item.time)].filter(Boolean).join(" · ") || "Schedule with the host";
     const distance = Number.isFinite(Number(item.milesAway)) ? `${Number(item.milesAway).toFixed(1)} miles away` : "";
     const location = [item.location || item.course, item.zip, distance].filter(Boolean).join(" · ");
     const cardDestination = item.type === "event" ? "events" : destination;
@@ -2337,7 +2344,7 @@ function renderMemberDiscovery() {
           <p>${escapeHtml(timing)}</p>
           <p>${escapeHtml(location || "Location shared by the host")}${item.spots ? ` · ${escapeHtml(item.spots)} open` : ""}</p>
           <button data-home-open="${cardDestination}" type="button">View details</button>
-          <div class="member-safety-actions">${memberSafetyActions(item.ownerEmail, item.type, item.id, item.ownerName)}</div>
+          <div class="member-safety-actions">${memberPostActions(activityPostCollection(item.type), item)}${memberSafetyActions(item.ownerEmail, item.type, item.id, item.ownerName)}</div>
         </div>
       </article>`;
   }).join("") : `
@@ -2358,7 +2365,7 @@ function memberEventItems({ applyFilter = true } = {}) {
   const requestedZip = state.memberHomeNationwide ? "" : activeMemberSearchZip();
   const preferredSport = state.memberHomeSport || currentSocietyProfile()?.preferredSport || "both";
   const byId = new Map();
-  [...state.events, ...localMemberEvents, ...remoteMemberEvents].forEach((item) => {
+  [...state.events, ...remoteMemberEvents, ...localMemberEvents].forEach((item) => {
     if (!item?.id || item.published === false || String(item.ownerEmail || "").toLowerCase().endsWith("@example.com") || !canShowMemberContent(item)) return;
     byId.set(item.id, { ...(byId.get(item.id) || {}), ...item });
   });
@@ -2393,6 +2400,7 @@ function renderMemberEvents() {
         ${item.website ? `<a href="${escapeHtml(item.website)}" target="_blank" rel="noopener">Event website</a>` : `<span>${escapeHtml(item.capacity ? `${item.capacity} spots` : "Member event")}</span>`}
         <button data-society-event-rsvp="${escapeHtml(item.id)}" type="button">RSVP</button>
         <button data-society-event-message="${escapeHtml(item.id)}" type="button">Message</button>
+        ${memberPostActions("memberEvents", item)}
         ${memberSafetyActions(item.ownerEmail, "event", item.id, item.ownerName)}
       </div>
     </article>`).join("") : `<div class="empty">No member events were found in this area. Expand the search distance or post the first event.</div>`;
@@ -2899,6 +2907,7 @@ function renderPostCard(post, type) {
         <span>${rsvps.length} RSVP${rsvps.length === 1 ? "" : "s"}</span>
         <button ${action}="${escapeHtml(post.id)}" type="button">RSVP</button>
         ${post.ownerEmail && post.ownerEmail !== state.societySessionEmail ? `<button ${messageAction}="${escapeHtml(post.id)}" type="button">Message</button>` : ""}
+        ${memberPostActions(type === "quick" || post.type === "game" ? "quickGames" : "casualMatches", post)}
         ${memberSafetyActions(post.ownerEmail, post.type || (type === "match" ? "match" : "game"), post.id, post.ownerName)}
       </div>
     </article>
@@ -2913,6 +2922,155 @@ function currentPostOwner() {
   };
 }
 
+function activityPostCollection(type) {
+  return { event: "memberEvents", game: "quickGames", match: "casualMatches", round: "golfTeeTimes" }[type];
+}
+
+function memberPostComposers() {
+  return {
+    memberEvents: { form: els.memberEventForm, label: "event" },
+    quickGames: { form: els.quickGameForm, label: "pickleball game" },
+    casualMatches: { form: els.quickGameForm, label: "pickleball match" },
+    golfTeeTimes: { form: els.golfTeeTimeForm, label: "tee time" },
+    clubGroups: { form: els.clubGroupForm, label: "group" },
+    golfGroups: { form: els.golfGroupForm, label: "golf group" },
+  };
+}
+
+function ownedMemberPost(collection, id) {
+  const email = String(state.societySessionEmail || "").toLowerCase();
+  if (!isStandaloneLaunch || !email || !Object.hasOwn(memberPostComposers(), collection) || !id) return null;
+  return state[collection].find((item) => item.id === id && !item.remoteCopy
+    && String(item.ownerEmail || "").toLowerCase() === email) || null;
+}
+
+function memberPostWasDeleted(collection, post) {
+  return state.memberPostDeletions.some((item) => item?.collection === collection && item.id === post.id
+    && item.ownerEmail === String(post.ownerEmail || "").toLowerCase());
+}
+
+function acceptDirectoryPost(collection, post) {
+  if (memberPostWasDeleted(collection, post)) return false;
+  const ownerPost = ownedMemberPost(collection, post.id);
+  if (!ownerPost || String(post.ownerEmail || "").toLowerCase() !== String(ownerPost.ownerEmail).toLowerCase()) return true;
+  return String(post.editedAt || "") >= String(ownerPost.editedAt || "");
+}
+
+function memberPostActions(collection, post) {
+  const ownerPost = ownedMemberPost(collection, post.id);
+  if (!ownerPost || String(post.ownerEmail || "").toLowerCase() !== String(ownerPost.ownerEmail).toLowerCase()) return "";
+  const key = escapeHtml(collection);
+  const id = escapeHtml(post.id);
+  return `<button data-collection="${key}" data-edit-member-post="${id}" type="button">Edit</button>
+    <button class="member-danger" data-collection="${key}" data-delete-member-post="${id}" type="button">Delete</button>`;
+}
+
+function openMemberPostEditor(collection, id) {
+  const post = ownedMemberPost(collection, id);
+  if (!post) return;
+  const { form: source, label } = memberPostComposers()[collection];
+  const editor = document.querySelector("#memberPostEditor");
+  editor.querySelector("h3").textContent = `Edit ${label}`;
+  const form = source.cloneNode(true);
+  form.removeAttribute("id");
+  form.reset();
+  form.querySelector(".safety-inline-status")?.remove();
+  // Older match posts may have a custom day instead of one of the quick-game presets.
+  if (collection === "casualMatches") {
+    for (const [name, placeholder] of [["day", "Day"], ["skill", "Skill level"], ["playersNeeded", "Players needed"]]) {
+      const input = document.createElement("input");
+      input.name = name;
+      input.placeholder = placeholder;
+      input.setAttribute("aria-label", placeholder);
+      if (name === "day") form.elements.day.replaceWith(input);
+      else form.querySelector("textarea").before(input);
+    }
+    form.elements.time.required = false;
+    form.elements.zip.required = false;
+  }
+  for (const field of form.elements) {
+    if (!field.name || field.type === "file") continue;
+    const value = Array.isArray(post[field.name]) ? post[field.name].join(", ") : String(post[field.name] ?? "");
+    if (field.tagName === "SELECT" && value) {
+      const match = [...field.options].find((option) => option.value.toLowerCase() === value.toLowerCase());
+      if (!match) field.add(new Option(value, value));
+      field.value = match?.value || value;
+    } else if (field.tagName !== "SELECT") {
+      field.value = value || (field.name === "zip" ? currentSocietyProfile()?.zip || "" : "");
+    }
+  }
+  const photoHelp = form.querySelector(".event-photo-field small");
+  if (photoHelp) photoHelp.textContent = "Optional. Leave this empty to keep the current image.";
+  const submit = form.querySelector('[type="submit"]');
+  submit.textContent = "Save changes";
+  const cancel = document.createElement("button");
+  cancel.type = "button";
+  cancel.textContent = "Cancel";
+  cancel.addEventListener("click", () => editor.close());
+  submit.before(cancel);
+  form.addEventListener("submit", async (event) => {
+    event.preventDefault();
+    if (submit.disabled) return;
+    const data = Object.fromEntries(new FormData(form));
+    const imageFile = data.eventImage;
+    delete data.eventImage;
+    if (!checkMemberContent(data, form)) return;
+    if (collection === "memberEvents" && !isValidPublicUrl(data.website)) {
+      setSafetyFormStatus(form, "Enter an event website starting with https:// or http://.");
+      form.elements.website.focus();
+      return;
+    }
+    submit.disabled = true;
+    cancel.disabled = true;
+    try {
+      if (imageFile?.size) data.imageDataUrl = await resizeEventPhoto(imageFile);
+      if (!editor.open || ownedMemberPost(collection, id) !== post) return;
+      if (collection === "clubGroups") data.invitees = splitInvitees(data.invitees);
+      if (collection === "memberEvents") data.sport = data.sport.toLowerCase();
+      Object.assign(post, data, { editedAt: new Date(Math.max(Date.now(), (Date.parse(post.editedAt) || 0) + 1)).toISOString() });
+      filterDirectoryPostCache();
+      editor.close();
+      await finishMemberPostChange("Post updated.");
+    } catch (error) {
+      setSafetyFormStatus(form, error.message || "The post could not be updated.");
+    } finally {
+      submit.disabled = false;
+      cancel.disabled = false;
+    }
+  });
+  editor.querySelector("#memberPostEditorFields").replaceChildren(form);
+  editor.showModal();
+}
+
+async function removeMemberPost(collection, id) {
+  const post = ownedMemberPost(collection, id);
+  if (!post || !window.confirm(`Delete "${post.title || post.course || post.name || "this post"}"?`)) return;
+  const ownerEmail = String(post.ownerEmail).toLowerCase();
+  state.memberPostDeletions.push({ collection, id, ownerEmail });
+  state[collection] = state[collection].filter((item) => item !== post);
+  filterDirectoryPostCache();
+  await finishMemberPostChange("Post deleted.");
+}
+
+function filterDirectoryPostCache() {
+  state.memberActivity = state.memberActivity.filter((item) => acceptDirectoryPost(activityPostCollection(item.type), item));
+  state.memberGroups = state.memberGroups.filter((group) => acceptDirectoryPost("clubGroups", group));
+  state.memberDirectoryUpdatedAt = "";
+}
+
+async function finishMemberPostChange(message) {
+  saveState();
+  updateSocietyHome();
+  renderMemberEvents();
+  renderQuickGames();
+  renderCasualMatches();
+  renderMyGroups();
+  renderClubGroups();
+  renderGolf();
+  const synced = await pushMemberCloudState();
+  showMemberSafetyStatus(synced ? message : "Saved on this device. Sign in online to sync this change.", !synced);
+}
+
 function renderProfileActivity() {
   if (!els.myRsvpList || !els.myPostList) return;
   const profile = currentSocietyProfile();
@@ -2922,14 +3080,18 @@ function renderProfileActivity() {
     ...state.quickGames.map((post) => ({ ...post, typeLabel: "Quick Game" })),
   ];
   const myRsvps = allPosts.filter((post) => (post.rsvps || []).some((rsvp) => String(rsvp.email || rsvp).toLowerCase() === email));
-  const myPosts = allPosts.filter((post) => String(post.ownerEmail || "").toLowerCase() === email);
+  const myPosts = isStandaloneLaunch ? Object.entries(memberPostComposers()).flatMap(([collection, { label }]) =>
+    state[collection].filter((post) => ownedMemberPost(collection, post.id) && String(post.ownerEmail || "").toLowerCase() === email)
+      .map((post) => ({ ...post, collection, typeLabel: label })))
+    .sort((a, b) => String(b.createdAt || "").localeCompare(String(a.createdAt || "")))
+    : allPosts.filter((post) => String(post.ownerEmail || "").toLowerCase() === email);
   els.myRsvpList.innerHTML = myRsvps.length
     ? myRsvps.map((post) => renderActivityItem(post, `${post.typeLabel} RSVP`)).join("")
     : `<p class="empty-mini">No RSVPs yet.</p>`;
   els.myPostList.innerHTML = myPosts.length
     ? myPosts.map((post) => {
       const responders = (post.rsvps || []).map((rsvp) => publicNameFromString(rsvp.name || rsvp)).filter(Boolean);
-      return renderActivityItem(post, `${responders.length} response${responders.length === 1 ? "" : "s"}`, responders.join(", ") || "No responses yet");
+      return renderActivityItem(post, post.typeLabel, Array.isArray(post.rsvps) ? (responders.join(", ") || "No responses yet") : "");
     }).join("")
     : `<p class="empty-mini">No posts yet.</p>`;
 }
@@ -2938,9 +3100,10 @@ function renderActivityItem(post, label, detail = "") {
   return `
     <article class="society-activity-item">
       <span>${escapeHtml(label)}</span>
-      <strong>${escapeHtml(post.title || "Untitled")}</strong>
-      <p>${escapeHtml(post.day || "Any day")} | ${escapeHtml(formatDisplayTime(post.time) || "Time TBD")} | ${escapeHtml(post.location || "Location TBD")}</p>
+      <strong>${escapeHtml(post.title || post.course || post.name || "Untitled")}</strong>
+      <p>${escapeHtml([post.day || post.date, formatDisplayTime(post.time), post.location || post.zip].filter(Boolean).join(" · "))}</p>
       ${detail ? `<p>${escapeHtml(detail)}</p>` : ""}
+      ${post.collection ? `<div class="member-safety-actions">${memberPostActions(post.collection, post)}</div>` : ""}
     </article>
   `;
 }
@@ -3651,7 +3814,8 @@ function renderClubGroupCard(group, currentEmail, context = "mine") {
         ${canJoin ? `<button class="primary" data-group-join="${escapeHtml(group.id)}" type="button">Join Group</button>` : `<button data-group-message="${escapeHtml(group.id)}" type="button">Message Group</button>`}
         ${memberSafetyActions(group.ownerEmail, "group", group.id, group.ownerName)}
         ${context === "public" && isJoined ? `<button class="active" type="button" disabled>Joined</button>` : ""}
-        ${isOwner && context === "mine" ? `<button data-group-add-event="${escapeHtml(group.id)}" type="button">Schedule Event</button><button class="danger" data-group-delete="${escapeHtml(group.id)}" type="button">Delete</button>` : ""}
+        ${isOwner && context === "mine" ? `<button data-group-add-event="${escapeHtml(group.id)}" type="button">Schedule Event</button>` : ""}
+        ${memberPostActions("clubGroups", group)}
       </div>
     </article>
   `;
@@ -3702,16 +3866,6 @@ function addClubGroupEvent(id) {
   const repeats = window.prompt("Repeat schedule: One-time, Weekly, Monthly") || "One-time";
   group.events = group.events || [];
   group.events.unshift({ id: newId(), title: title.trim(), date, time, repeats, createdAt: new Date().toISOString() });
-  saveState();
-  renderClubGroups();
-  renderMyGroups();
-}
-
-function deleteClubGroup(id) {
-  const group = state.clubGroups.find((item) => item.id === id);
-  if (!group) return;
-  if (!window.confirm(`Delete ${group.name}?`)) return;
-  state.clubGroups = state.clubGroups.filter((item) => item.id !== id);
   saveState();
   renderClubGroups();
   renderMyGroups();
@@ -3906,6 +4060,7 @@ function renderGolfTeeTimes() {
       <strong>${escapeHtml(item.course)}</strong>
       <span>${escapeHtml(item.date)} | ${escapeHtml(formatDisplayTime(item.time))} | ${escapeHtml(item.spots)} open</span>
       <p>${escapeHtml(item.note || "Open tee time inside the Club Society golf radius.")}</p>
+      <div class="member-safety-actions">${memberPostActions("golfTeeTimes", item)}</div>
     </article>
   `).join("") : `<div class="empty">No member tee times yet. Post the first round above.</div>`;
 }
@@ -3917,6 +4072,7 @@ function renderGolfGroups() {
       <strong>${escapeHtml(item.name)}</strong>
       <span>${escapeHtml(item.vibe)}</span>
       <p>${escapeHtml(item.note || "Golf group inside the 30677 radius.")}</p>
+      <div class="member-safety-actions">${memberPostActions("golfGroups", item)}</div>
     </article>
   `).join("") : `<div class="empty">No golf groups yet. Create the first group above.</div>`;
 }

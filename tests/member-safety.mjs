@@ -90,6 +90,28 @@ await moderate("approve-image", imageRef);
 directory = await signed(account, bailey, { action: "directory", radius: "nationwide" });
 assert.equal(directory.activities[0].imageDataUrl, png);
 
+const memberEvent = { id: "event-1", ownerEmail: alex.email, title: "Saturday social", location: "City Park",
+  zip: "30677", date: "2027-02-13", time: "16:00", sport: "both", imageDataUrl: png };
+const eventEdit = { ...memberEvent, title: "Sunday social", date: "2027-02-14", time: "17:30", editedAt: "2026-12-02T18:00:00Z" };
+const eventDeletion = { collection: "memberEvents", id: memberEvent.id, ownerEmail: alex.email };
+const stateSave = (member, appState) => signed(account, member, { action: "save_app_state", appState });
+const eventInDirectory = async () => (await signed(account, bailey, { action: "directory", radius: "nationwide" }))
+  .activities.find((item) => item.id === memberEvent.id);
+await stateSave(alex, { profiles: [profile(alex.email, { photoDataUrl: png })], memberEvents: [memberEvent] });
+await stateSave(casey, { memberEvents: [{ ...eventEdit, title: "Different author" }], memberPostDeletions: [eventDeletion] });
+assert.equal((await eventInDirectory()).title, memberEvent.title);
+await stateSave(alex, { profiles: [profile(alex.email, { photoDataUrl: png })], memberEvents: [eventEdit] });
+await stateSave(alex, { profiles: [profile(alex.email, { photoDataUrl: png })], memberEvents: [memberEvent] });
+const edited = await eventInDirectory();
+assert.equal(edited.title, eventEdit.title);
+assert.equal(edited.date || edited.day, eventEdit.date);
+assert.equal(edited.time, eventEdit.time);
+assert.equal(edited.imageDataUrl, png);
+await stateSave(alex, { profiles: [profile(alex.email, { photoDataUrl: png })], memberEvents: [], memberPostDeletions: [eventDeletion] });
+await stateSave(alex, { profiles: [profile(alex.email, { photoDataUrl: png })], memberEvents: [eventEdit] });
+assert.equal(await eventInDirectory(), undefined);
+assert.ok((await signed(account, bailey, { action: "directory", radius: "nationwide" })).activities.some((item) => item.id === game.id));
+
 const validMessage = { action: "send", targetEmail: bailey.email, body: "Would you like to play at four?", messageId: randomUUID() };
 await signed(safety, alex, { ...validMessage, body: "send me your verification code" }, 422);
 await signed(safety, alex, validMessage, 201);

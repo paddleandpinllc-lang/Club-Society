@@ -1,4 +1,5 @@
 import { CONTENT_NOTICE, hasObjectionableContent } from "../../lib/member-content.mjs";
+import { memberPostCollections, mergeMemberPostState } from "../../lib/member-posts.mjs";
 import { blockedMemberEmails, ensureSafetyTables, hostedEventTables, memberImageStatements, ownedContent, publicModeration, savedMemberProfile } from "../../lib/member-safety.mjs";
 
 const APP_ORIGINS = new Set([
@@ -295,33 +296,32 @@ async function saveMemberAppState(payload, env, corsHeaders) {
 
   const email = cleanEmail(payload.email);
   const syncToken = cleanText(payload.syncToken);
-  const appState = memberOwnedState(sanitizeAppState(payload.appState), email);
+  const incoming = memberOwnedState(sanitizeAppState(payload.appState), email);
 
   try {
     await ensureMemberTable(env.DB);
-    const result = await env.DB.prepare(`
-      SELECT id
-      FROM club_members
-      WHERE email = ? AND sync_token = ?
-      LIMIT 1
-    `).bind(email, syncToken).first();
-
-    if (!result) return json({ ok: false, error: "Cloud sync is not authorized" }, 401, corsHeaders);
-
-    if (hasObjectionableContent(appState)) return json({ ok: false, error: CONTENT_NOTICE }, 422, corsHeaders);
+    if (hasObjectionableContent(incoming)) return json({ ok: false, error: CONTENT_NOTICE }, 422, corsHeaders);
     await ensureSafetyTables(env.DB);
-    const update = env.DB.prepare(`
-      UPDATE club_members
-      SET app_state_json = ?,
-          app_state_updated_at = CURRENT_TIMESTAMP,
-          updated_at = CURRENT_TIMESTAMP
-      WHERE id = ? AND sync_token = ?
-    `).bind(JSON.stringify(appState), result.id, syncToken);
-    const images = await memberImageStatements(env.DB, { ...result, email }, appState, syncToken);
-    const [updated] = await env.DB.batch([update, ...images]);
-    if (!updated.meta.changes) return json({ ok: false, error: "Cloud sync is not authorized" }, 401, corsHeaders);
+    for (let attempt = 0; attempt < 3; attempt++) {
+      const member = await env.DB.prepare(`
+        SELECT id, app_state_json FROM club_members WHERE email = ? AND sync_token = ? LIMIT 1
+      `).bind(email, syncToken).first();
+      if (!member) return json({ ok: false, error: "Cloud sync is not authorized" }, 401, corsHeaders);
 
-    return json({ ok: true, savedAt: new Date().toISOString() }, 200, corsHeaders);
+      const saved = memberOwnedState(safeJsonParse(member.app_state_json, {}), email);
+      const posts = mergeMemberPostState(saved, incoming, email);
+      const appState = { ...incoming, ...posts };
+      const serialized = JSON.stringify(appState);
+      const update = env.DB.prepare(`
+        UPDATE club_members
+        SET app_state_json = ?, app_state_updated_at = CURRENT_TIMESTAMP, updated_at = CURRENT_TIMESTAMP
+        WHERE id = ? AND sync_token = ? AND app_state_json IS ?
+      `).bind(serialized, member.id, syncToken, member.app_state_json);
+      const images = await memberImageStatements(env.DB, { ...member, email }, appState, syncToken, serialized);
+      const [updated] = await env.DB.batch([update, ...images]);
+      if (updated.meta.changes) return json({ ok: true, savedAt: new Date().toISOString() }, 200, corsHeaders);
+    }
+    return json({ ok: false, error: "App data changed during sync. Try again." }, 409, corsHeaders);
   } catch (error) {
     console.error("Club Society app-state save failed", error);
     return json({ ok: false, error: "Server error while saving app data" }, 500, corsHeaders);
@@ -503,6 +503,7 @@ function publicMemberActivities(row, ownerSelf = false) {
       messageRadius: String(Math.min(250, Math.max(5, Number(saved.searchRadius) || 25))),
       imageDataUrl: image.startsWith("data:image/") && image.length <= 220000 ? image : "",
       createdAt: cleanText(item.createdAt || item.updatedAt),
+      editedAt: cleanText(item.editedAt),
       category: type === "event" ? cleanText(item.category) : "",
       charityStatus: type === "event" ? cleanText(item.charityStatus) : "",
       website: type === "event" ? safePublicUrl(item.website) : "",
@@ -540,6 +541,7 @@ function publicMemberGroups(row) {
       ownerName,
       ownerEmail: row.email,
       createdAt: cleanText(group.createdAt || row.updated_at),
+      editedAt: cleanText(group.editedAt),
       events: (Array.isArray(group.events) ? group.events : []).slice(0, 8).map((event) => ({
         id: cleanText(event.id),
         title: cleanText(event.title),
@@ -883,6 +885,7 @@ function sanitizeAppState(value) {
     "casualMatches",
     "quickGames",
     "memberEvents",
+    "memberPostDeletions",
     "posts",
     "golfTeeTimes",
     "golfGroups",
@@ -921,9 +924,15 @@ function memberOwnedState(state, email) {
   if (Array.isArray(result.profiles)) {
     result.profiles = result.profiles.filter((profile) => cleanEmail(profile?.email) === email).slice(0, 1);
   }
-  for (const key of ["quickGames", "casualMatches", "golfTeeTimes", "memberEvents", "lessonListings"]) {
-    if (Array.isArray(result[key])) result[key] = ownedContent(result[key], email);
+  for (const key of [...memberPostCollections, "lessonListings"]) {
+    if (!Array.isArray(result[key])) continue;
+    const joinedGroups = key === "clubGroups" ? result[key].filter((group) => group?.remoteCopy === true) : [];
+    result[key] = [
+      ...ownedContent(result[key], email).map((item) => ({ ...item, ownerEmail: email })),
+      ...joinedGroups,
+    ];
   }
+  result.memberPostDeletions = mergeMemberPostState({}, { memberPostDeletions: state.memberPostDeletions }, email).memberPostDeletions;
   return result;
 }
 

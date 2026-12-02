@@ -1,4 +1,4 @@
-const APP_VERSION = "2026-12-02-ios-prep-1";
+const APP_VERSION = "2026-12-02-post-edit-1";
 const CACHE_NAME = `club-society-${APP_VERSION}`;
 const versioned = (path) => `${path}?v=${encodeURIComponent(APP_VERSION)}`;
 const ASSETS = [
@@ -6,6 +6,7 @@ const ASSETS = [
   "./index.html",
   versioned("./styles.css"),
   versioned("./app.js"),
+  versioned("./lib/member-posts.mjs"),
   versioned("./manifest.webmanifest"),
   versioned("./club-society-mark.svg"),
   versioned("./club-society-sports-background-v1.png"),
