@@ -1933,6 +1933,29 @@ function handleSocietyAppClick(event) {
   if (jumpButton) setView(jumpButton.dataset.jump);
 }
 
+document.querySelectorAll('input[name="foundingSleeve"]').forEach((input) => {
+  input.addEventListener("change", () => {
+    const longSleeve = input.value === "long";
+    document.querySelector("#foundingShirtPrice").innerHTML = `${longSleeve ? "$18" : "$15"} <span>${longSleeve ? "Long" : "Short"} sleeve · Unisex fit</span>`;
+    const buy = document.querySelector("#foundingShirtBuy");
+    const destination = longSleeve ? buy.dataset.longUrl : buy.dataset.shortUrl;
+    if (destination) {
+      buy.href = destination;
+      buy.target = "_blank";
+      buy.rel = "noopener";
+      buy.removeAttribute("aria-disabled");
+      buy.textContent = `Buy ${longSleeve ? "long" : "short"} sleeve — ${longSleeve ? "$18" : "$15"}`;
+      document.querySelector("#foundingShirtAvailability").textContent = "Choose your size and complete your purchase at Paddle + Pin.";
+    } else {
+      buy.removeAttribute("href");
+      buy.setAttribute("aria-disabled", "true");
+      buy.textContent = "Shirt coming soon";
+      document.querySelector("#foundingShirtAvailability").textContent = "Your founding member tee is on the way. Purchase options will open here when it launches.";
+    }
+  });
+});
+document.querySelector('input[name="foundingSleeve"]:checked')?.dispatchEvent(new Event("change"));
+
 function setAuthPanel(panel) {
   els.societyAccountForm.classList.remove("auth-form-collapsed");
   document.querySelectorAll("[data-auth-content]").forEach((item) => {
