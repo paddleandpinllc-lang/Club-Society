@@ -88,9 +88,9 @@ final class CommunityBrowser: NSObject, ObservableObject, WKNavigationDelegate, 
                 ? URL(string: url.absoluteString.replacingOccurrences(of: "feedback@clubsociety.com", with: ClubService.feedback)) ?? url
                 : url
             if !UIApplication.shared.canOpenURL(destination), scheme == "mailto" {
-                UIApplication.shared.open(ClubService.contact)
+                UIApplication.shared.open(ClubService.contact, options: [:], completionHandler: nil)
             } else {
-                UIApplication.shared.open(destination)
+                UIApplication.shared.open(destination, options: [:], completionHandler: nil)
             }
         }
         return .cancel

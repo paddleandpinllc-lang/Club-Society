@@ -53,8 +53,8 @@
 		};
 		C50000000000000000000050 = {isa = XCConfigurationList; buildConfigurations = (C50000000000000000000060,C50000000000000000000061); defaultConfigurationIsVisible = 0; defaultConfigurationName = Release; };
 		C50000000000000000000051 = {isa = XCConfigurationList; buildConfigurations = (C50000000000000000000062,C50000000000000000000063); defaultConfigurationIsVisible = 0; defaultConfigurationName = Release; };
-		C50000000000000000000060 = {isa = XCBuildConfiguration; name = Debug; buildSettings = { SDKROOT = iphoneos; SWIFT_OPTIMIZATION_LEVEL = "-Onone"; }; };
-		C50000000000000000000061 = {isa = XCBuildConfiguration; name = Release; buildSettings = { SDKROOT = iphoneos; SWIFT_COMPILATION_MODE = wholemodule; }; };
+		C50000000000000000000060 = {isa = XCBuildConfiguration; name = Debug; buildSettings = { ALWAYS_SEARCH_USER_PATHS = NO; SDKROOT = iphoneos; SWIFT_OPTIMIZATION_LEVEL = "-Onone"; }; };
+		C50000000000000000000061 = {isa = XCBuildConfiguration; name = Release; buildSettings = { ALWAYS_SEARCH_USER_PATHS = NO; SDKROOT = iphoneos; SWIFT_COMPILATION_MODE = wholemodule; }; };
 		C50000000000000000000062 = {isa = XCBuildConfiguration; name = Debug; buildSettings = {
 			ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
 			CODE_SIGN_STYLE = Automatic;
