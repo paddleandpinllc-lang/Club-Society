@@ -362,6 +362,7 @@ async function deleteMemberAccount(payload, env, corsHeaders) {
       guarded("DELETE FROM member_blocks WHERE (blocker_email=? OR blocked_email=?)", email, email),
       guarded("DELETE FROM member_messages WHERE (sender_id=? OR recipient_id=?)", member.id, member.id),
       guarded("DELETE FROM member_push_subscriptions WHERE member_id=?", member.id),
+      guarded("DELETE FROM member_apns_devices WHERE member_id=?", member.id),
       guarded("DELETE FROM member_reports WHERE (reporter_id=? OR target_id=?)", member.id, member.id),
       guarded("DELETE FROM member_hidden_content WHERE target_id=?", member.id),
       guarded("DELETE FROM member_review_images WHERE owner_id=?", member.id),

@@ -4,6 +4,9 @@ import WebKit
 
 struct CommunityView: View {
     @StateObject private var browser = CommunityBrowser()
+    @ObservedObject var push: ClubPushState
+    let selected: Bool
+    @Environment(\.scenePhase) private var scenePhase
 
     var body: some View {
         NavigationStack {
@@ -24,6 +27,15 @@ struct CommunityView: View {
             }
             .overlay(alignment: .top) {
                 if browser.loading { ProgressView().accessibilityLabel("Loading Club Society") }
+            }
+            .task(id: selected ? push.inboxRoute : nil) {
+                if selected, let route = push.inboxRoute {
+                    browser.openInbox(route.section)
+                    push.consume(route)
+                }
+            }
+            .onChange(of: scenePhase) { _, phase in
+                if phase == .active { browser.refreshPushStatus() }
             }
             .navigationTitle("Club Society")
             .navigationBarTitleDisplayMode(.inline)
@@ -53,10 +65,12 @@ final class CommunityBrowser: NSObject, ObservableObject, WKNavigationDelegate, 
     @Published var loading = true
     @Published var failed = false
     @Published var canGoBack = false
+    private var pendingInbox: String?
 
     override init() {
         let configuration = WKWebViewConfiguration()
         configuration.applicationNameForUserAgent = "ClubSocietyIOS/1.0"
+        configuration.userContentController.addScriptMessageHandler(ClubPushBridge(), contentWorld: .page, name: "clubSocietyPush")
         webView = WKWebView(frame: .zero, configuration: configuration)
         super.init()
         webView.navigationDelegate = self
@@ -67,6 +81,25 @@ final class CommunityBrowser: NSObject, ObservableObject, WKNavigationDelegate, 
 
     func home() {
         webView.load(URLRequest(url: ClubService.communityURL))
+    }
+
+    func openInbox(_ section: String) {
+        pendingInbox = section
+        if !loading && !failed { deliverPendingInbox() }
+    }
+
+    func refreshPushStatus() {
+        guard !loading && !failed else { return }
+        webView.evaluateJavaScript("window.dispatchEvent(new Event('club-society-native-active'))")
+    }
+
+    private func deliverPendingInbox() {
+        guard let section = pendingInbox else { return }
+        pendingInbox = nil
+        webView.callAsyncJavaScript(
+            "window.dispatchEvent(new CustomEvent('club-society-native-inbox', { detail: section }))",
+            arguments: ["section": section], in: nil, in: .page
+        ) { _ in }
     }
 
     func retry() {
@@ -104,6 +137,7 @@ final class CommunityBrowser: NSObject, ObservableObject, WKNavigationDelegate, 
     func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
         loading = false
         canGoBack = webView.canGoBack
+        deliverPendingInbox()
     }
 
     func webView(_ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: Error) {

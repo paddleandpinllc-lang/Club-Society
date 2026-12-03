@@ -23,6 +23,12 @@ GitHub Actions builds an unsigned archive on macOS when iOS source changes. It c
 
 Club Society by Paddle + Pin helps golf and pickleball players find games, events, and people nearby. Search for courts and courses by ZIP, open venue details in Apple Maps, and save favorite places on your iPhone.
 
+## Native notifications
+
+Enable Push Notifications on the Club Society App ID before signing. TestFlight uses the production APNs entitlement. Use a production APNs key scoped to `com.paddleandpin.clubsociety`, stored as the Cloudflare Pages secret `CLUB_SOCIETY_APNS_KEY` with `keyId`, `teamId`, and `privateKey` fields. Keep that key separate from temporary App Store Connect signing credentials.
+
+On a signed TestFlight build, sign in and choose Message Center → Enable push notifications. With the app in the background, have a second account send a private message, reply to a post, and send a Play Partner request. Each notification should open Conversations or Connections as appropriate. Test disabling notifications on the receiving iPhone as well.
+
 ## What to test
 
 On an iPhone, test sign-in, an event post with a photo, profile discovery, a message and report between test accounts, blocking and unblocking, and password-confirmed deletion of a disposable account. In Venues, test both sports with ZIP 30677, check distance and addresses, open a map, and verify a saved venue still shows its details after relaunch.

@@ -110,6 +110,10 @@ let webPushRegistration = null;
 let webPushEnabled = false;
 let webPushBusy = false;
 let webPushStatusChecked = false;
+let nativePushAvailable = false;
+let nativePushEnabled = false;
+let nativePushBusy = false;
+let nativePushChecked = false;
 let memberThread = null;
 let inboxNextBefore = "";
 let inboxLoadingOlder = false;
@@ -428,6 +432,13 @@ if ("serviceWorker" in navigator) {
   }).catch(() => {});
 }
 
+window.addEventListener("club-society-native-inbox", (event) => {
+  if (!memberNativePushBridge()) return;
+  pendingAlertInbox = event.detail;
+  openLinkedMemberInbox();
+});
+window.addEventListener("club-society-native-active", () => refreshMemberNativePush(true));
+
 autoArchiveEndedEvents();
 initializeAuthPanels();
 applyLaunchMode();
@@ -435,6 +446,7 @@ render();
 initProfileCompletionLink();
 openLinkedMemberInbox();
 refreshMemberAlerts();
+refreshMemberNativePush();
 document.addEventListener("visibilitychange", () => {
   if (document.visibilityState !== "visible") return;
   refreshMemberAlerts();
@@ -1412,6 +1424,7 @@ async function signInSocietyMember(email, password) {
       render();
       openLinkedMemberInbox();
       refreshMemberAlerts();
+      refreshMemberNativePush(true);
       localStorage.setItem("clubSociety.stayLoggedIn.v1", String(els.societyAccountForm.elements.signinStayLoggedIn.checked));
       showSocietyAccountMessage(result.emailVerified
         ? "Welcome back. Your Club Society data is synced."
@@ -2108,6 +2121,7 @@ function setSocietyTab(tab) {
   if (tab === "golfMessages") {
     renderMemberUnread();
     refreshMemberPushStatus();
+    refreshMemberNativePush();
     renderGolfMessages();
     refreshMemberInbox();
     syncSocietyConnection("list");
@@ -2648,7 +2662,14 @@ function promptForSocietyPhoto() {
 }
 
 function logoutSociety(saveBackup = true) {
-  if (canUseMemberCloudSync()) detachMemberPush(state.cloudMemberSync);
+  if (canUseMemberCloudSync()) {
+    if (memberNativePushBridge()) detachMemberNativePush(state.cloudMemberSync);
+    else detachMemberPush(state.cloudMemberSync);
+  }
+  nativePushAvailable = false;
+  nativePushEnabled = false;
+  nativePushBusy = false;
+  nativePushChecked = false;
   memberAlertSequence++;
   markingAlerts = { messages: false, connections: false };
   memberUnread = { messages: 0, connections: 0 };
@@ -4318,9 +4339,11 @@ function renderMemberUnread() {
     total ? `Open messages, ${total} unread ${total === 1 ? "item" : "items"}` : "Open messages");
   const pushButton = document.querySelector("#memberPushButton");
   if (pushButton) {
-    pushButton.hidden = !(webPushKey && webPushRegistration?.pushManager);
-    pushButton.disabled = webPushBusy;
-    pushButton.textContent = webPushEnabled ? "Turn off push notifications" : "Enable push notifications";
+    const isNative = Boolean(memberNativePushBridge());
+    pushButton.hidden = isNative ? !nativePushAvailable : !(webPushKey && webPushRegistration?.pushManager);
+    pushButton.disabled = isNative ? nativePushBusy : webPushBusy;
+    const enabled = isNative ? nativePushEnabled : webPushEnabled;
+    pushButton.textContent = enabled ? "Turn off push notifications" : "Enable push notifications";
   }
 }
 
@@ -4375,8 +4398,79 @@ async function markVisibleMemberAlerts(section) {
   }
 }
 
+function memberNativePushBridge() {
+  return window.webkit?.messageHandlers?.clubSocietyPush;
+}
+
+async function refreshMemberNativePush(force = false) {
+  const bridge = memberNativePushBridge();
+  if (!bridge || !canUseMemberCloudSync() || nativePushBusy || (nativePushChecked && !force)) return;
+  nativePushChecked = true;
+  const token = state.cloudMemberSync.token;
+  try {
+    const device = await bridge.postMessage("status");
+    if (state.cloudMemberSync.token !== token) return;
+    const result = await memberSafetyRequest("member-native-push", { action: "status", installation: device.installation });
+    if (state.cloudMemberSync.token !== token) return;
+    nativePushAvailable = result.available;
+    nativePushEnabled = result.enabled && device.authorization === "allowed";
+    renderMemberUnread();
+    if (nativePushEnabled && nativePushAvailable) {
+      const registration = await bridge.postMessage("refresh");
+      if (state.cloudMemberSync.token !== token || nativePushBusy) return;
+      const refreshed = await memberSafetyRequest("member-native-push", { action: "refresh", ...registration });
+      if (state.cloudMemberSync.token === token && !nativePushBusy) {
+        nativePushEnabled = refreshed.enabled;
+        renderMemberUnread();
+      }
+    }
+  } catch {
+    if (state.cloudMemberSync.token === token) nativePushChecked = false;
+  }
+}
+
+async function toggleMemberNativePush(bridge) {
+  if (!nativePushAvailable || nativePushBusy || !canUseMemberCloudSync()) return;
+  const token = state.cloudMemberSync.token;
+  const turningOff = nativePushEnabled;
+  nativePushBusy = true;
+  setMemberPushStatus("");
+  renderMemberUnread();
+  try {
+    const device = await bridge.postMessage(turningOff ? "clear" : "enable");
+    if (state.cloudMemberSync.token !== token) return;
+    await memberSafetyRequest("member-native-push", { action: turningOff ? "disable" : "enable", ...device });
+    if (state.cloudMemberSync.token !== token) return;
+    nativePushEnabled = !turningOff;
+    setMemberPushStatus(turningOff ? "Push notifications are off on this iPhone." : "Push notifications are on for this iPhone.");
+  } catch (error) {
+    if (state.cloudMemberSync.token === token) setMemberPushStatus(error.message || "Couldn’t change iPhone notifications.");
+  } finally {
+    if (state.cloudMemberSync.token === token) {
+      nativePushBusy = false;
+      renderMemberUnread();
+    }
+  }
+}
+
+async function detachMemberNativePush({ email, token }) {
+  const bridge = memberNativePushBridge();
+  if (!bridge) return;
+  try {
+    const device = await bridge.postMessage("clear");
+    await fetch("/api/member-native-push", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      keepalive: true,
+      body: JSON.stringify({ action: "disable", installation: device.installation, email, syncToken: token }),
+    });
+  } catch {
+    // Sign-out can continue while the device is temporarily offline.
+  }
+}
+
 function memberWebPushSupported() {
-  return "serviceWorker" in navigator && "PushManager" in window && "Notification" in window;
+  return !memberNativePushBridge() && "serviceWorker" in navigator && "PushManager" in window && "Notification" in window;
 }
 
 async function refreshMemberPushStatus() {
@@ -4410,6 +4504,8 @@ function setMemberPushStatus(message) {
 }
 
 async function toggleMemberPush() {
+  const bridge = memberNativePushBridge();
+  if (bridge) return toggleMemberNativePush(bridge);
   if (!webPushKey || !webPushRegistration?.pushManager || webPushBusy) return;
   const token = state.cloudMemberSync.token;
   const push = webPushRegistration.pushManager;

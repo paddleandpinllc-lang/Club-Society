@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { DatabaseSync } from "node:sqlite";
-import { randomUUID, generateKeyPairSync, createECDH, hkdfSync, createDecipheriv } from "node:crypto";
+import { randomUUID, generateKeyPairSync, createECDH, hkdfSync, createDecipheriv, verify } from "node:crypto";
+import { onRequestPost as nativePush } from "../functions/api/member-native-push.js";
 import { onRequestPost as alerts } from "../functions/api/member-alerts.js";
 import { onRequest as account } from "../functions/api/member-signup.js";
 import { onRequestPost as safety } from "../functions/api/member-safety.js";
@@ -137,8 +138,41 @@ await signed(alerts, bailey, { action: "push_subscribe", subscription: subscript
 await signed(alerts, alex, { action: "push_subscribe", subscription: subscriptionFor(recipientSubscriptions.alex) });
 assert.equal((await signed(alerts, casey, { action: "push_status", endpoint: recipientSubscriptions.alex })).enabled, false);
 
+const apnsKeyPair = generateKeyPairSync("ec", { namedCurve: "prime256v1" });
+env.CLUB_SOCIETY_APNS_KEY = JSON.stringify({
+  keyId: "TESTKEY001", teamId: "TESTTEAM01",
+  privateKey: apnsKeyPair.privateKey.export({ format: "pem", type: "pkcs8" }),
+});
+const appleCalls = [];
+const alexDevice = { installation: randomUUID(), deviceToken: "ab".repeat(32) };
+const baileyDevice = { installation: randomUUID(), deviceToken: "cd".repeat(32) };
+const deviceAction = (member, action, device) => signed(nativePush, member, { action, ...device });
+await api(nativePush, { action: "enable", ...alexDevice }, 401);
+await signed(nativePush, alex, { action: "enable", ...alexDevice, deviceToken: "invalid" }, 400);
+assert.equal((await deviceAction(alex, "status", alexDevice)).available, true);
+assert.equal((await deviceAction(alex, "refresh", alexDevice)).enabled, false);
+await deviceAction(alex, "enable", alexDevice);
+await deviceAction(bailey, "enable", baileyDevice);
+assert.equal((await deviceAction(casey, "status", alexDevice)).enabled, false);
+assert.equal((await deviceAction(casey, "refresh", alexDevice)).enabled, false);
+await deviceAction(casey, "disable", alexDevice);
+assert.equal((await deviceAction(alex, "status", alexDevice)).enabled, true);
+
 const originalFetch = globalThis.fetch;
 globalThis.fetch = async (endpoint, request) => {
+  if (endpoint.startsWith("https://api.push.apple.com/3/device/")) {
+    const token = new URL(endpoint).pathname.split("/").at(-1);
+    assert.equal(request.headers["apns-topic"], "com.paddleandpin.clubsociety");
+    assert.equal(request.headers["apns-push-type"], "alert");
+    const jwt = request.headers.Authorization.replace("bearer ", "");
+    const [header, claims, signature] = jwt.split(".");
+    assert.deepEqual(JSON.parse(Buffer.from(header, "base64url")), { alg: "ES256", kid: "TESTKEY001" });
+    assert.equal(JSON.parse(Buffer.from(claims, "base64url")).iss, "TESTTEAM01");
+    assert.ok(verify("sha256", Buffer.from(`${header}.${claims}`),
+      { key: apnsKeyPair.publicKey, dsaEncoding: "ieee-p1363" }, Buffer.from(signature, "base64url")));
+    appleCalls.push({ token, body: JSON.parse(request.body) });
+    return new Response(null, { status: 200 });
+  }
   assert.ok(Object.values(recipientSubscriptions).includes(endpoint));
   assert.equal(new Headers(request.headers).get("Content-Encoding"), "aes128gcm");
   assert.equal(request.redirect, "error");
@@ -203,6 +237,13 @@ assert.deepEqual(brokerCalls.at(-1), { endpoint: recipientSubscriptions.alex, ti
 const pending = await signed(connections, alex, { action: "request", targetEmail: bailey.email });
 await signed(connections, alex, { action: "request", targetEmail: bailey.email });
 assert.equal(brokerCalls.length, 3);
+assert.deepEqual(appleCalls, [
+  { token: baileyDevice.deviceToken, body: { aps: { alert: { title: "Club Society", body: "You have a new private message." }, sound: "default" }, inbox: "messages" } },
+  { token: alexDevice.deviceToken, body: { aps: { alert: { title: "Club Society", body: "You have a new reply about a post." }, sound: "default" }, inbox: "messages" } },
+  { token: baileyDevice.deviceToken, body: { aps: { alert: { title: "Club Society", body: "You have a new Play Partner request." }, sound: "default" }, inbox: "connections" } },
+]);
+await deviceAction(bailey, "disable", baileyDevice);
+assert.equal((await deviceAction(bailey, "status", baileyDevice)).enabled, false);
 assert.deepEqual(brokerCalls.at(-1), { endpoint: recipientSubscriptions.bailey, title: "Club Society", body: "You have a new Play Partner request.", url: "/?app=1&inbox=connections" });
 assert.deepEqual(await countAlerts(bailey), { messages: 0, connections: 1 });
 assert.deepEqual(pending.connections.map(({ direction, status }) => ({ direction, status })), [{ direction: "outgoing", status: "pending" }]);
@@ -249,8 +290,9 @@ await api(account, { action: "signin", email: alex.email, password }, 401);
 assert.equal((await signed(safety, bailey, { action: "messages" })).messages.length, 0);
 await signed(hostedEvent, bailey, { action: "get", eventId: hosted.event.id }, 403);
 assert.equal(brokerCalls.length, 3);
+assert.equal(appleCalls.length, 3);
 globalThis.fetch = originalFetch;
-for (const table of ["member_push_subscriptions", "member_messages", "member_reports", "member_hidden_content", "member_connections", "member_review_images", "member_hosted_events", "member_hosted_event_members"]) {
+for (const table of ["member_apns_devices", "member_push_subscriptions", "member_messages", "member_reports", "member_hidden_content", "member_connections", "member_review_images", "member_hosted_events", "member_hosted_event_members"]) {
   assert.equal(database.prepare(`SELECT count(*) AS count FROM ${table}`).get().count, 0, table);
 }
 const remaining = JSON.parse(database.prepare("SELECT app_state_json FROM club_members WHERE email=?").get(bailey.email).app_state_json);
