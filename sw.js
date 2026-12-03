@@ -1,4 +1,4 @@
-const APP_VERSION = "2026-12-03-push-control-1";
+const APP_VERSION = "2026-12-03-compact-preferences-1";
 const CACHE_NAME = `club-society-${APP_VERSION}`;
 const versioned = (path) => `${path}?v=${encodeURIComponent(APP_VERSION)}`;
 const ASSETS = [

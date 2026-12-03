@@ -1777,7 +1777,9 @@ function handleSocietyAppClick(event) {
 
   const profileToggle = event.target.closest("[data-profile-toggle]");
   if (profileToggle) {
-    toggleSocietyProfileDrawer();
+    const fromPreferences = profileToggle.dataset.profileToggle === "preferences";
+    toggleSocietyProfileDrawer(fromPreferences ? true : undefined);
+    if (fromPreferences) els.societyProfileDrawer.scrollIntoView({ block: "start" });
     return;
   }
 
@@ -2293,12 +2295,29 @@ function memberSportLabel(sport) {
 
 function renderMemberPreferenceSummary(profile = currentSocietyProfile()) {
   if (!els.memberPreferenceSummary) return;
-  const interests = profile?.interests?.length ? profile.interests : defaultMemberInterests(profile?.preferredSport || "both");
+  const sport = profile?.preferredSport || "both";
+  const sportLabel = memberSportLabel(sport);
+  const selectedSports = sport === "both" ? ["Golf", "Pickleball"] : [sportLabel];
+  const interests = normalizeMemberInterests(profile?.interests, sport)
+    .filter((interest) => !selectedSports.includes(interest));
+  const radius = normalizeMemberRadius(profile?.searchRadius);
+  const location = profile?.zip ? `${radius} miles from ${profile.zip}` : `${radius} miles from your home ZIP`;
   const publicName = publicMemberName(profile, "Club Society member");
   els.memberPreferenceSummary.innerHTML = `
-    <div><span>Your preferences</span><strong>${escapeHtml(memberSportLabel(profile?.preferredSport || "both"))} within ${escapeHtml(normalizeMemberRadius(profile?.searchRadius))} miles of ${escapeHtml(profile?.zip || "your home ZIP")}</strong></div>
-    <div class="member-preference-chips">${interests.map((interest) => `<span>${escapeHtml(interest)}</span>`).join("")}</div>
-    <small>Other members see you as ${escapeHtml(publicName)} — update these settings from your player profile.</small>
+    <header class="member-preference-header">
+      <div class="member-preference-overview">
+        <h3 id="memberPreferenceHeading">Your preferences</h3>
+        <div class="member-preference-scope">
+          <strong>${escapeHtml(sportLabel)}</strong>
+          <span>${escapeHtml(location)}</span>
+        </div>
+      </div>
+      <button data-profile-toggle="preferences" type="button" aria-controls="societyProfileDrawer" aria-label="Edit your preferences">Edit</button>
+    </header>
+    ${interests.length ? `<ul class="member-preference-interests" aria-label="Other interests">
+      ${interests.map((interest) => `<li>${escapeHtml(interest)}</li>`).join("")}
+    </ul>` : ""}
+    <p class="member-preference-name">Shown to members as <strong>${escapeHtml(publicName)}</strong></p>
   `;
 }
 
