@@ -1,6 +1,8 @@
+import { queueMemberAlert } from "../../lib/member-alerts.mjs";
 import { authorizeMember, ensureSafetyTables, memberDisplayName, memberEmail, savedMemberProfile } from "../../lib/member-safety.mjs";
 
-export async function onRequestPost({ request, env }) {
+export async function onRequestPost(context) {
+  const { request, env } = context;
   const body = await request.json().catch(() => null);
   if (!body || !env.DB) return reply({ error: "Member connections are unavailable." }, body ? 503 : 400);
   try {
@@ -33,13 +35,14 @@ export async function onRequestPost({ request, env }) {
     } else if (action === "unblock") {
       await db.prepare("DELETE FROM member_blocks WHERE blocker_email=? AND blocked_email=?").bind(member.email, target).run();
     } else if (action === "request") {
-      const result = await db.prepare(`INSERT INTO member_connections (requester_email,target_email)
-        SELECT ?,? WHERE EXISTS (${eligiblePair})
+      const result = await db.prepare(`INSERT INTO member_connections (requester_email,target_email,updated_at)
+        SELECT ?,?,strftime('%Y-%m-%d %H:%M:%f','now') WHERE EXISTS (${eligiblePair})
           AND NOT EXISTS (SELECT 1 FROM member_connections WHERE requester_email=? AND target_email=? AND status IN ('pending','approved'))
-        ON CONFLICT(requester_email,target_email) DO UPDATE SET status='pending',updated_at=CURRENT_TIMESTAMP
-        WHERE member_connections.status<>'approved'`)
+        ON CONFLICT(requester_email,target_email) DO UPDATE SET status='pending',updated_at=excluded.updated_at,seen_at=NULL
+        WHERE member_connections.status='declined'`)
         .bind(member.email, target, target, member.id, body.syncToken, target, member.email).run();
-      if (!result.meta.changes && !await db.prepare(eligiblePair).bind(target, member.id, body.syncToken).first()) return reply({ error: "This member is unavailable for connections." }, 403);
+      if (result.meta.changes) queueMemberAlert(context, member, target, "connection");
+      else if (!await db.prepare(eligiblePair).bind(target, member.id, body.syncToken).first()) return reply({ error: "This member is unavailable for connections." }, 403);
     } else if (action === "approve" || action === "decline") {
       const status = action === "approve" ? "approved" : "declined";
       const result = await db.prepare(`UPDATE member_connections SET status=?,updated_at=CURRENT_TIMESTAMP
@@ -53,7 +56,7 @@ export async function onRequestPost({ request, env }) {
       return reply({ error: "Unknown connection action." }, 400);
     }
     const rows = await db.batch([
-      db.prepare(`SELECT c.requester_email,c.target_email,c.status,m.first_name,m.last_name,m.email,m.app_state_json
+      db.prepare(`SELECT c.requester_email,c.target_email,c.status,c.updated_at,c.seen_at,m.first_name,m.last_name,m.email,m.app_state_json
         FROM member_connections c JOIN club_members m ON m.email=CASE WHEN c.requester_email=? THEN c.target_email ELSE c.requester_email END
         WHERE (c.requester_email=? OR c.target_email=?) AND m.id NOT IN (SELECT target_id FROM member_hidden_content WHERE kind='member')
         AND ? NOT IN (SELECT target_id FROM member_hidden_content WHERE kind='member') AND NOT EXISTS (SELECT 1 FROM member_blocks b
@@ -67,6 +70,8 @@ export async function onRequestPost({ request, env }) {
       connections: rows[0].results.map((row) => ({
         email: row.email, name: memberDisplayName(row), status: row.status,
         direction: row.target_email === member.email ? "incoming" : "outgoing",
+        updatedAt: row.updated_at,
+        unread: row.target_email === member.email && row.status === "pending" && row.seen_at == null,
         allowMessages: savedMemberProfile(row).allowMessages !== false,
       })),
       blocked: rows[1].results.map((row) => ({ email: row.email, name: memberDisplayName(row) })),

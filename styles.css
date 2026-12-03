@@ -3983,6 +3983,7 @@ textarea {
 }
 
 .member-notification-button {
+  position: relative;
   display: grid;
   flex: 0 0 auto;
   place-items: center;
@@ -3995,6 +3996,34 @@ textarea {
   color: var(--green);
 }
 
+.member-unread-badge,
+.inbox-count {
+  padding: 0.18rem 0.4rem;
+  border-radius: 99px;
+  background: #f5cf64;
+  color: #123e30;
+  font-size: 0.72rem;
+  font-weight: 800;
+  white-space: nowrap;
+}
+.member-unread-badge {
+  position: absolute;
+  top: -0.32rem;
+  right: -0.32rem;
+  min-width: 1.3rem;
+  border: 2px solid #fffaf0;
+  text-align: center;
+}
+.member-alert-settings {
+  margin-block: 0.65rem;
+}
+.member-alert-settings p {
+  margin: 0.4rem 0;
+}
+.member-thread-row.has-unread {
+  border-color: #838e6c;
+  background: #f7f4e4;
+}
 .member-notification-button svg {
   width: 22px;
   fill: none;

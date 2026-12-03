@@ -101,6 +101,15 @@ let memberConnections = [];
 let connectionRequest = 0;
 let connectionActionPending = false;
 let memberMessageSection = "messages";
+let memberUnread = { messages: 0, connections: 0 };
+let memberAlertSequence = 0;
+let pendingAlertInbox = new URLSearchParams(window.location.search).get("inbox");
+let markingAlerts = { messages: false, connections: false };
+let webPushKey = "";
+let webPushRegistration = null;
+let webPushEnabled = false;
+let webPushBusy = false;
+let webPushStatusChecked = false;
 let memberThread = null;
 let inboxNextBefore = "";
 let inboxLoadingOlder = false;
@@ -396,6 +405,11 @@ els.closeGolfDrawer.addEventListener("click", closeGolfPreview);
 
 if ("serviceWorker" in navigator) {
   let refreshingForUpdate = false;
+  navigator.serviceWorker.addEventListener("message", (event) => {
+    if (event.source !== navigator.serviceWorker.controller || event.data?.type !== "open-member-inbox") return;
+    pendingAlertInbox = event.data.section;
+    openLinkedMemberInbox();
+  });
   navigator.serviceWorker.addEventListener("controllerchange", () => {
     if (refreshingForUpdate) return;
     refreshingForUpdate = true;
@@ -403,6 +417,7 @@ if ("serviceWorker" in navigator) {
   });
   navigator.serviceWorker.register(`sw.js?v=${encodeURIComponent(APP_VERSION)}`, { updateViaCache: "none" }).then((registration) => {
     const checkForAppUpdate = () => registration.update().catch(() => {});
+    if (registration.active) webPushRegistration = registration;
     checkForAppUpdate();
     setInterval(checkForAppUpdate, 15 * 60 * 1000);
     window.addEventListener("pageshow", checkForAppUpdate);
@@ -418,12 +433,23 @@ initializeAuthPanels();
 applyLaunchMode();
 render();
 initProfileCompletionLink();
+openLinkedMemberInbox();
+refreshMemberAlerts();
+document.addEventListener("visibilitychange", () => {
+  if (document.visibilityState !== "visible") return;
+  refreshMemberAlerts();
+  if (state.activeSocietyTab === "golfMessages") {
+    refreshMemberInbox();
+    syncSocietyConnection("list");
+  }
+});
 window.addEventListener("online", () => {
   if (state.cloudMemberSync.status === "Cloud sync pending") pushMemberCloudState();
 });
 window.setInterval(() => {
   refreshMemberHostedEvent();
   if (document.visibilityState !== "visible") return;
+  refreshMemberAlerts();
   if (state.activeSocietyTab === "golfMessages") refreshMemberInbox();
   if (["golfMessages", "connectPlayers"].includes(state.activeSocietyTab)) syncSocietyConnection("list");
 }, 8000);
@@ -1384,6 +1410,8 @@ async function signInSocietyMember(email, password) {
       saveState();
       updateSocietyHome();
       render();
+      openLinkedMemberInbox();
+      refreshMemberAlerts();
       localStorage.setItem("clubSociety.stayLoggedIn.v1", String(els.societyAccountForm.elements.signinStayLoggedIn.checked));
       showSocietyAccountMessage(result.emailVerified
         ? "Welcome back. Your Club Society data is synced."
@@ -1566,6 +1594,10 @@ async function saveResetPassword() {
 }
 
 function handleSocietyAppClick(event) {
+  if (event.target.closest("[data-member-push]")) {
+    toggleMemberPush();
+    return;
+  }
   const messageControl = event.target.closest("[data-message-section],[data-open-connections],[data-new-member-message],[data-open-member-thread],[data-close-member-thread],[data-load-earlier-messages],[data-post-message]");
   if (messageControl) {
     if (messageControl.hasAttribute("data-open-connections")) {
@@ -2074,6 +2106,8 @@ function setSocietyTab(tab) {
     refreshScopedMemberData(false, () => renderLessonListings("golf"));
   }
   if (tab === "golfMessages") {
+    renderMemberUnread();
+    refreshMemberPushStatus();
     renderGolfMessages();
     refreshMemberInbox();
     syncSocietyConnection("list");
@@ -2614,6 +2648,16 @@ function promptForSocietyPhoto() {
 }
 
 function logoutSociety(saveBackup = true) {
+  if (canUseMemberCloudSync()) detachMemberPush(state.cloudMemberSync);
+  memberAlertSequence++;
+  markingAlerts = { messages: false, connections: false };
+  memberUnread = { messages: 0, connections: 0 };
+  webPushKey = "";
+  webPushEnabled = false;
+  webPushBusy = false;
+  webPushStatusChecked = false;
+  setMemberPushStatus("");
+  renderMemberUnread();
   if (saveBackup) pushMemberCloudState(true);
   clearTimeout(memberCloudSyncTimer);
   closeLessonApplications();
@@ -4207,17 +4251,20 @@ function renderGolfMessages() {
           <button data-friend-remove="${escapeHtml(item.email)}" type="button">Remove</button>
         </div>
       </article>`).join("") : '<div class="empty">Accepted Play Partners appear here.</div>';
+    markVisibleMemberAlerts("connections");
     return;
   }
   if (!memberThread) {
     const threads = new Map();
+    const unreadThreads = new Set();
     for (const message of memberInbox) {
       const key = messageThreadKey(message);
       if (!threads.has(key)) threads.set(key, message);
+      if (message.unread) unreadThreads.add(key);
     }
     els.golfMessageList.innerHTML = threads.size ? [...threads.values()].map((message) => `
-      <button class="society-list-card member-thread-row" data-open-member-thread="${escapeHtml(message.id)}" type="button">
-        <strong>${escapeHtml(message.name)}</strong>
+      <button class="society-list-card member-thread-row ${unreadThreads.has(messageThreadKey(message)) ? "has-unread" : ""}" data-open-member-thread="${escapeHtml(message.id)}" type="button">
+        <strong>${escapeHtml(message.name)}${unreadThreads.has(messageThreadKey(message)) ? ' <small class="inbox-count">Unread</small>' : ""}</strong>
         ${message.post ? `<small>About: ${escapeHtml(message.post.title)}</small>` : ""}
         <span>${message.incoming ? "" : "You: "}${escapeHtml(message.body.slice(0, 125))}</span>
         <small>${escapeHtml(formatDateTime(message.createdAt))}</small>
@@ -4242,6 +4289,185 @@ function renderGolfMessages() {
       <p>${escapeHtml(message.body)}</p>
       ${message.incoming ? `<div class="member-safety-actions">${memberSafetyActions(message.email, "message", message.id, message.name)}</div>` : ""}
     </article>`).join("");
+  markVisibleMemberAlerts("messages");
+}
+
+function openLinkedMemberInbox() {
+  if (!["messages", "connections"].includes(pendingAlertInbox) || !hasSocietyAccess() || !document.querySelector("#memberChatBadge")) return;
+  memberMessageSection = pendingAlertInbox;
+  pendingAlertInbox = null;
+  memberThread = null;
+  const url = new URL(window.location.href);
+  url.searchParams.delete("inbox");
+  window.history.replaceState(null, "", url);
+  setSocietyTab("golfMessages");
+}
+
+function renderMemberUnread() {
+  function setCount(id, count) {
+    const badge = document.querySelector(`#${id}`);
+    if (!badge) return;
+    badge.hidden = !count;
+    badge.textContent = count > 99 ? "99+" : String(count);
+  }
+  const total = memberUnread.messages + memberUnread.connections;
+  setCount("memberChatBadge", total);
+  setCount("memberMessageCount", memberUnread.messages);
+  setCount("memberConnectionCount", memberUnread.connections);
+  document.querySelector(".member-notification-button")?.setAttribute("aria-label",
+    total ? `Open messages, ${total} unread ${total === 1 ? "item" : "items"}` : "Open messages");
+  const pushButton = document.querySelector("#memberPushButton");
+  if (pushButton) {
+    pushButton.hidden = !(webPushKey && webPushRegistration?.pushManager);
+    pushButton.disabled = webPushBusy;
+    pushButton.textContent = webPushEnabled ? "Turn off push notifications" : "Enable push notifications";
+  }
+}
+
+async function refreshMemberAlerts() {
+  if (!document.querySelector("#memberChatBadge") || !canUseMemberCloudSync()) return;
+  const sequence = ++memberAlertSequence;
+  try {
+    const result = await memberSafetyRequest("member-alerts", { action: "unread" });
+    if (sequence !== memberAlertSequence) return;
+    memberUnread = result.unread;
+    webPushKey = result.pushPublicKey;
+    renderMemberUnread();
+    if (state.activeSocietyTab === "golfMessages") refreshMemberPushStatus();
+  } catch {
+    // Keep the last confirmed count if this device is temporarily offline.
+  }
+}
+
+async function markVisibleMemberAlerts(section) {
+  const pending = markingAlerts;
+  if (document.visibilityState !== "visible" || state.activeSocietyTab !== "golfMessages"
+    || section !== memberMessageSection || pending[section] || !canUseMemberCloudSync()) return;
+  const isMessage = section === "messages";
+  if (isMessage && !memberThread?.email) return;
+  const selected = isMessage
+    ? memberInbox.filter((item) => item.unread && messageThreadKey(item) === messageThreadKey(memberThread))
+    : memberConnections.filter((item) => item.unread);
+  if (!selected.length) return;
+  pending[section] = true;
+  const token = state.cloudMemberSync.token;
+  try {
+    for (let offset = 0; offset < selected.length; offset += 90) {
+      const batch = selected.slice(offset, offset + 90);
+      await memberSafetyRequest("member-alerts", isMessage
+        ? { action: "read", ids: batch.map((item) => item.id) }
+        : { action: "seen_connections", requests: batch.map(({ email, updatedAt }) => ({ email, updatedAt })) });
+      if (state.cloudMemberSync.token !== token) return;
+      if (isMessage) {
+        const ids = new Set(batch.map((item) => item.id));
+        memberInbox.forEach((item) => { if (ids.has(item.id)) item.unread = false; });
+      } else {
+        memberConnections.forEach((item) => {
+          if (batch.some((request) => request.email === item.email && request.updatedAt === item.updatedAt)) item.unread = false;
+        });
+      }
+    }
+    await refreshMemberAlerts();
+  } catch {
+    // A visible inbox retries failed read updates on the next refresh.
+  } finally {
+    pending[section] = false;
+  }
+}
+
+function memberWebPushSupported() {
+  return "serviceWorker" in navigator && "PushManager" in window && "Notification" in window;
+}
+
+async function refreshMemberPushStatus() {
+  if (!webPushKey || !canUseMemberCloudSync() || !memberWebPushSupported() || webPushStatusChecked || webPushBusy) return;
+  webPushStatusChecked = true;
+  const token = state.cloudMemberSync.token;
+  try {
+    const registration = webPushRegistration || await navigator.serviceWorker.getRegistration();
+    if (!registration?.active) {
+      webPushStatusChecked = false;
+      return;
+    }
+    const subscription = await registration.pushManager.getSubscription();
+    const result = subscription
+      ? await memberSafetyRequest("member-alerts", { action: "push_status", endpoint: subscription.endpoint })
+      : null;
+    if (state.cloudMemberSync.token !== token) return;
+    webPushRegistration = registration;
+    webPushEnabled = Boolean(result?.enabled) && Notification.permission !== "denied";
+    renderMemberUnread();
+  } catch {
+    if (state.cloudMemberSync.token === token) webPushStatusChecked = false;
+  }
+}
+
+function setMemberPushStatus(message) {
+  const status = document.querySelector("#memberPushStatus");
+  if (!status) return;
+  status.textContent = message;
+  status.hidden = !message;
+}
+
+async function toggleMemberPush() {
+  if (!webPushKey || !webPushRegistration?.pushManager || webPushBusy) return;
+  const token = state.cloudMemberSync.token;
+  const push = webPushRegistration.pushManager;
+  const turningOff = webPushEnabled;
+  webPushBusy = true;
+  renderMemberUnread();
+  setMemberPushStatus("");
+  try {
+    if (turningOff) {
+      const subscription = await push.getSubscription();
+      if (subscription) {
+        await memberSafetyRequest("member-alerts", { action: "push_unsubscribe", endpoint: subscription.endpoint });
+        await subscription.unsubscribe().catch(() => {});
+      }
+    } else {
+      const key = Uint8Array.from(atob(webPushKey.replaceAll("-", "+").replaceAll("_", "/")), (character) => character.charCodeAt(0));
+      // Subscribe directly in the click handler to preserve iOS user activation.
+      const subscription = await push.subscribe({ userVisibleOnly: true, applicationServerKey: key });
+      if (state.cloudMemberSync.token !== token) {
+        await subscription.unsubscribe().catch(() => {});
+        return;
+      }
+      await memberSafetyRequest("member-alerts", { action: "push_subscribe", subscription: subscription.toJSON() });
+    }
+    if (state.cloudMemberSync.token !== token) return;
+    webPushEnabled = !turningOff;
+    setMemberPushStatus(turningOff ? "Push notifications are off for this device." : "Push notifications are on for this device.");
+  } catch (error) {
+    if (state.cloudMemberSync.token !== token) return;
+    setMemberPushStatus(Notification.permission === "denied"
+      ? "Allow Club Society notifications in your device or browser settings, then try again."
+      : error.message || "Push notifications could not be changed. Try again.");
+  } finally {
+    if (state.cloudMemberSync.token === token) {
+      webPushBusy = false;
+      renderMemberUnread();
+    }
+  }
+}
+
+async function detachMemberPush({ email, token }) {
+  if (!memberWebPushSupported()) return;
+  try {
+    const registration = webPushRegistration || await navigator.serviceWorker.getRegistration();
+    const subscription = await registration?.pushManager.getSubscription();
+    if (!subscription) return;
+    await Promise.allSettled([
+      subscription.unsubscribe(),
+      fetch("/api/member-alerts", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        keepalive: true,
+        body: JSON.stringify({ action: "push_unsubscribe", endpoint: subscription.endpoint, email, syncToken: token }),
+      }),
+    ]);
+  } catch {
+    // Unavailable on devices that have never registered for push.
+  }
 }
 
 function setInboxStatus(text) {
@@ -4468,6 +4694,7 @@ async function changeMemberBlock(email, blocking) {
       saveState();
     }
     applyMemberConnections(result);
+    refreshMemberAlerts();
     renderBlockedMembers();
     renderScopedMemberViews();
     renderQuickGames();

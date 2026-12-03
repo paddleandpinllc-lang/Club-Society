@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { DatabaseSync } from "node:sqlite";
-import { randomUUID } from "node:crypto";
+import { randomUUID, generateKeyPairSync, createECDH, hkdfSync, createDecipheriv } from "node:crypto";
+import { onRequestPost as alerts } from "../functions/api/member-alerts.js";
 import { onRequest as account } from "../functions/api/member-signup.js";
 import { onRequestPost as safety } from "../functions/api/member-safety.js";
 import { onRequestPost as connections } from "../functions/api/member-connections.js";
@@ -42,6 +43,7 @@ const env = { DB, CLUB_SOCIETY_MODERATION_KEY: "moderator-test-key" };
 const password = "Local-only!Pass8";
 
 async function api(handler, payload, expected, authorization = "") {
+  const background = [];
   const response = await handler({
     request: new Request("http://localhost/api/test", {
       method: "POST",
@@ -49,7 +51,9 @@ async function api(handler, payload, expected, authorization = "") {
       body: JSON.stringify(payload),
     }),
     env,
+    waitUntil: (task) => background.push(task),
   });
+  await Promise.all(background);
   const data = await response.json();
   assert.equal(response.status, expected, JSON.stringify(data));
   return data;
@@ -116,6 +120,43 @@ await stateSave(alex, { profiles: [profile(alex.email, { photoDataUrl: png })], 
 assert.equal(await eventInDirectory(), undefined);
 assert.ok((await signed(account, bailey, { action: "directory", radius: "nationwide" })).activities.some((item) => item.id === game.id));
 
+const brokerCalls = [];
+const vapid = generateKeyPairSync("ec", { namedCurve: "prime256v1" }).privateKey.export({ format: "jwk" });
+const vapidPublic = Buffer.concat([Buffer.from([4]), Buffer.from(vapid.x, "base64url"), Buffer.from(vapid.y, "base64url")]);
+env.CLUB_SOCIETY_WEB_PUSH_KEYS = JSON.stringify({ publicKey: vapidPublic.toString("base64url"), privateKey: vapid.d });
+const browserKey = createECDH("prime256v1");
+const browserPublic = browserKey.generateKeys();
+const authSecret = Buffer.from("local-auth-bytes");
+const recipientSubscriptions = {
+  alex: "https://fcm.googleapis.com/fcm/send/alex",
+  bailey: "https://fcm.googleapis.com/fcm/send/bailey",
+};
+const subscriptionFor = (endpoint) => ({ endpoint, keys: { p256dh: browserPublic.toString("base64url"), auth: authSecret.toString("base64url") } });
+await signed(alerts, bailey, { action: "push_subscribe", subscription: subscriptionFor("https://fcm.googleapis.com.test.invalid/send/test") }, 400);
+await signed(alerts, bailey, { action: "push_subscribe", subscription: subscriptionFor(recipientSubscriptions.bailey) });
+await signed(alerts, alex, { action: "push_subscribe", subscription: subscriptionFor(recipientSubscriptions.alex) });
+assert.equal((await signed(alerts, casey, { action: "push_status", endpoint: recipientSubscriptions.alex })).enabled, false);
+
+const originalFetch = globalThis.fetch;
+globalThis.fetch = async (endpoint, request) => {
+  assert.ok(Object.values(recipientSubscriptions).includes(endpoint));
+  assert.equal(new Headers(request.headers).get("Content-Encoding"), "aes128gcm");
+  assert.equal(request.redirect, "error");
+  const bytes = Buffer.from(request.body);
+  const salt = bytes.subarray(0, 16);
+  const serverKey = bytes.subarray(21, 21 + bytes[20]);
+  const encrypted = bytes.subarray(21 + bytes[20]);
+  const keyInfo = Buffer.concat([Buffer.from("WebPush: info\0"), browserPublic, serverKey]);
+  const input = hkdfSync("sha256", browserKey.computeSecret(serverKey), authSecret, keyInfo, 32);
+  const contentKey = hkdfSync("sha256", input, salt, "Content-Encoding: aes128gcm\0", 16);
+  const nonce = hkdfSync("sha256", input, salt, "Content-Encoding: nonce\0", 12);
+  const cipher = createDecipheriv("aes-128-gcm", Buffer.from(contentKey), Buffer.from(nonce));
+  cipher.setAuthTag(encrypted.subarray(-16));
+  const plaintext = Buffer.concat([cipher.update(encrypted.subarray(0, -16)), cipher.final()]);
+  const delimiter = plaintext.lastIndexOf(2);
+  brokerCalls.push({ endpoint, ...JSON.parse(plaintext.subarray(0, delimiter).toString()) });
+  return new Response(null, { status: 201 });
+};
 const validMessage = { action: "send", targetEmail: bailey.email, body: "Would you like to play at four?", messageId: randomUUID() };
 await signed(safety, alex, { ...validMessage, body: "send me your verification code" }, 422);
 await signed(safety, alex, validMessage, 201);
@@ -124,6 +165,18 @@ const messages = (await signed(safety, bailey, { action: "messages" })).messages
 assert.equal(messages.length, 1);
 assert.equal(messages[0].incoming, true);
 assert.equal((await signed(safety, alex, { action: "messages" })).messages[0].name, "@birdie");
+const countAlerts = async (member) => (await signed(alerts, member, { action: "unread" })).unread;
+await api(alerts, { action: "unread" }, 401);
+assert.deepEqual(await countAlerts(alex), { messages: 0, connections: 0 });
+assert.deepEqual(await countAlerts(bailey), { messages: 1, connections: 0 });
+assert.equal(messages[0].unread, true);
+assert.equal((await signed(safety, alex, { action: "messages" })).messages[0].unread, false);
+await signed(alerts, casey, { action: "read", ids: [messages[0].id] });
+assert.equal((await countAlerts(bailey)).messages, 1);
+await signed(alerts, bailey, { action: "read", ids: [messages[0].id] });
+assert.equal((await countAlerts(bailey)).messages, 0);
+assert.equal((await signed(safety, bailey, { action: "messages" })).messages[0].unread, false);
+assert.deepEqual(brokerCalls, [{ endpoint: recipientSubscriptions.bailey, title: "Club Society", body: "You have a new private message.", url: "/?app=1&inbox=messages" }]);
 const report = { action: "report", targetEmail: alex.email, kind: "message", contentId: messages[0].id, reason: "Privacy or safety" };
 await signed(safety, casey, report, 404);
 const recorded = await signed(safety, bailey, report, 201);
@@ -145,12 +198,25 @@ const caseyThread = (await signed(safety, casey, { action: "messages" })).messag
 assert.equal(caseyThread.length, 2);
 assert.ok(caseyThread.every((message) => message.post.title === game.title));
 
+assert.equal((await countAlerts(alex)).messages, 1);
+assert.deepEqual(brokerCalls.at(-1), { endpoint: recipientSubscriptions.alex, title: "Club Society", body: "You have a new reply about a post.", url: "/?app=1&inbox=messages" });
 const pending = await signed(connections, alex, { action: "request", targetEmail: bailey.email });
+await signed(connections, alex, { action: "request", targetEmail: bailey.email });
+assert.equal(brokerCalls.length, 3);
+assert.deepEqual(brokerCalls.at(-1), { endpoint: recipientSubscriptions.bailey, title: "Club Society", body: "You have a new Play Partner request.", url: "/?app=1&inbox=connections" });
+assert.deepEqual(await countAlerts(bailey), { messages: 0, connections: 1 });
 assert.deepEqual(pending.connections.map(({ direction, status }) => ({ direction, status })), [{ direction: "outgoing", status: "pending" }]);
 await signed(connections, alex, { action: "approve", targetEmail: bailey.email }, 409);
 const crossed = await signed(connections, bailey, { action: "request", targetEmail: alex.email });
 assert.deepEqual(crossed.connections.map(({ direction, status }) => ({ direction, status })), [{ direction: "incoming", status: "pending" }]);
 
+await signed(alerts, alex, { action: "seen_connections", requests: crossed.connections });
+assert.equal((await countAlerts(bailey)).connections, 1);
+await signed(alerts, bailey, { action: "seen_connections", requests: crossed.connections });
+assert.equal((await countAlerts(bailey)).connections, 0);
+assert.equal((await signed(connections, bailey, { action: "list" })).connections[0].unread, false);
+await signed(alerts, bailey, { action: "push_unsubscribe", endpoint: recipientSubscriptions.bailey });
+assert.equal((await signed(alerts, bailey, { action: "push_status", endpoint: recipientSubscriptions.bailey })).enabled, false);
 const accepted = await signed(connections, bailey, { action: "approve", targetEmail: alex.email });
 assert.equal(accepted.connections[0].status, "approved");
 assert.equal((await signed(connections, alex, { action: "list" })).connections[0].status, "approved");
@@ -182,7 +248,9 @@ await signed(account, alex, { action: "directory" }, 401);
 await api(account, { action: "signin", email: alex.email, password }, 401);
 assert.equal((await signed(safety, bailey, { action: "messages" })).messages.length, 0);
 await signed(hostedEvent, bailey, { action: "get", eventId: hosted.event.id }, 403);
-for (const table of ["member_messages", "member_reports", "member_hidden_content", "member_connections", "member_review_images", "member_hosted_events", "member_hosted_event_members"]) {
+assert.equal(brokerCalls.length, 3);
+globalThis.fetch = originalFetch;
+for (const table of ["member_push_subscriptions", "member_messages", "member_reports", "member_hidden_content", "member_connections", "member_review_images", "member_hosted_events", "member_hosted_event_members"]) {
   assert.equal(database.prepare(`SELECT count(*) AS count FROM ${table}`).get().count, 0, table);
 }
 const remaining = JSON.parse(database.prepare("SELECT app_state_json FROM club_members WHERE email=?").get(bailey.email).app_state_json);

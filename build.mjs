@@ -34,6 +34,8 @@ const staticFiles = [
   "club-society-icon-192.png",
   "club-society-icon-512.png",
   "sample-rsvp-import.csv",
+  "paddle-pint.js",
+  "pp-crest.png",
   "supabase-schema.sql",
   "PHASE-4-LAUNCH.md"
 ];
@@ -43,6 +45,7 @@ await rm(outputDir, { recursive: true, force: true });
 await mkdir(outputDir, { recursive: true });
 await mkdir(`${outputDir}/lib`, { recursive: true });
 await copyFile("lib/member-content.mjs", `${outputDir}/lib/member-content.mjs`);
+await copyFile("lib/member-posts.mjs", `${outputDir}/lib/member-posts.mjs`);
 
 for (const file of staticFiles) {
   if (versionedTextFiles.has(file)) {

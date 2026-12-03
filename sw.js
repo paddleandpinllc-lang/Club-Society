@@ -1,4 +1,4 @@
-const APP_VERSION = "2026-12-03-play-partners-1";
+const APP_VERSION = "2026-12-03-member-alerts-1";
 const CACHE_NAME = `club-society-${APP_VERSION}`;
 const versioned = (path) => `${path}?v=${encodeURIComponent(APP_VERSION)}`;
 const ASSETS = [
@@ -79,17 +79,22 @@ self.addEventListener("push", (event) => {
     body: message.body || "You have a new reply or connection.",
     icon: "/club-society-icon-192.png",
     badge: "/favicon-32.png",
-    tag: message.tag || "club-society-update",
+    ...(message.tag ? { tag: message.tag } : {}),
     data: { url: message.url || "/?app=1" },
   }));
 });
 
 self.addEventListener("notificationclick", (event) => {
   event.notification.close();
-  const destination = event.notification.data?.url || "/?app=1";
-  event.waitUntil(clients.matchAll({ type: "window", includeUncontrolled: true }).then((openClients) => {
-    const existing = openClients.find((client) => new URL(client.url).origin === self.location.origin);
-    if (existing) return existing.navigate(destination).then(() => existing.focus());
-    return clients.openWindow(destination);
+  const link = new URL(event.notification.data?.url || "/", self.location.origin);
+  const inbox = link.origin === self.location.origin && link.searchParams.get("inbox") === "connections"
+    ? "connections" : "messages";
+  event.waitUntil(self.clients.matchAll({ type: "window" }).then((openClients) => {
+    const existing = openClients.find((client) => new URL(client.url).pathname === "/");
+    if (existing) {
+      existing.postMessage({ type: "open-member-inbox", section: inbox });
+      return existing.focus();
+    }
+    return self.clients.openWindow(`/?app=1&inbox=${inbox}`);
   }));
 });

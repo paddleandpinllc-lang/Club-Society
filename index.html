@@ -4,12 +4,12 @@
     <meta charset="utf-8">
     <meta name="viewport" content="width=device-width, initial-scale=1">
     <meta name="theme-color" content="#0b2231">
-    <meta name="app-version" content="2026-12-03-play-partners-1">
+    <meta name="app-version" content="2026-12-03-member-alerts-1">
     <title>Club Society</title>
-    <link rel="icon" type="image/png" sizes="32x32" href="/favicon-32.png?v=2026-12-03-play-partners-1">
-    <link rel="apple-touch-icon" href="/apple-touch-icon.png?v=2026-12-03-play-partners-1">
-    <link rel="apple-touch-icon" sizes="180x180" href="/apple-touch-icon.png?v=2026-12-03-play-partners-1">
-    <link rel="manifest" href="/manifest.webmanifest?v=2026-12-03-play-partners-1">
+    <link rel="icon" type="image/png" sizes="32x32" href="/favicon-32.png?v=2026-12-03-member-alerts-1">
+    <link rel="apple-touch-icon" href="/apple-touch-icon.png?v=2026-12-03-member-alerts-1">
+    <link rel="apple-touch-icon" sizes="180x180" href="/apple-touch-icon.png?v=2026-12-03-member-alerts-1">
+    <link rel="manifest" href="/manifest.webmanifest?v=2026-12-03-member-alerts-1">
     <script>
       const localMemberPreviewHost = ["localhost", "127.0.0.1"].includes(window.location.hostname.toLowerCase()) && new URLSearchParams(window.location.search).has("member-preview");
       if (["clubsociety.app", "www.clubsociety.app", "club-society.pages.dev"].includes(window.location.hostname.toLowerCase()) || localMemberPreviewHost) {
@@ -24,9 +24,9 @@
       .member-host main > .view { display: none !important; }
       .member-host main > #societyApp { display: block !important; }
     </style>
-    <link rel="stylesheet" href="styles.css?v=2026-12-03-play-partners-1">
+    <link rel="stylesheet" href="styles.css?v=2026-12-03-member-alerts-1">
     <link rel="stylesheet" href="/policies.css">
-    <link rel="stylesheet" href="/member-safety.css?v=2026-12-03-play-partners-1">
+    <link rel="stylesheet" href="/member-safety.css?v=2026-12-03-member-alerts-1">
   </head>
   <body>
     <aside class="sidebar">
@@ -359,6 +359,7 @@
                     <p id="societyMemberLocation">Set your ZIP to discover play anywhere in the U.S.</p>
                   </div>
                   <button class="member-notification-button" data-society-tab="golfMessages" type="button" aria-label="Open messages">
+                    <span class="member-unread-badge" id="memberChatBadge" aria-hidden="true" hidden></span>
                     <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 5h16v12H9l-5 4zM8 9h8m-8 4h5"/></svg>
                   </button>
                 </header>
@@ -1044,10 +1045,14 @@
                 <button class="society-back-button" data-society-tab="home" type="button">Home</button>
                 <h3>Message Center</h3>
                 <nav class="society-filter-row" aria-label="Message Center sections">
-                  <button class="active" data-message-section="messages" type="button" aria-pressed="true">Conversations</button>
-                  <button data-message-section="connections" type="button" aria-pressed="false">Connections</button>
+                  <button class="active" data-message-section="messages" type="button" aria-pressed="true">Conversations <span id="memberMessageCount" class="inbox-count" hidden></span></button>
+                  <button data-message-section="connections" type="button" aria-pressed="false">Connections <span id="memberConnectionCount" class="inbox-count" hidden></span></button>
                 </nav>
                 <p id="memberInboxStatus" role="status" hidden></p>
+                <div class="member-alert-settings">
+                  <button id="memberPushButton" data-member-push type="button" hidden>Enable push notifications</button>
+                  <p id="memberPushStatus" role="status" hidden></p>
+                </div>
                 <div id="memberConversationPane" class="society-stack">
                   <button class="primary" data-new-member-message type="button">New message</button>
                   <div id="golfMessageList" class="society-stack"></div>
@@ -2005,7 +2010,7 @@
       </section>
     </div>
 
-    <script src="app.js?v=2026-12-03-play-partners-1"></script>
+    <script src="app.js?v=2026-12-03-member-alerts-1"></script>
   </body>
 </html>
 

@@ -1,3 +1,4 @@
+import { queueMemberAlert } from "../../lib/member-alerts.mjs";
 import { CONTENT_NOTICE, hasObjectionableContent } from "../../lib/member-content.mjs";
 import { authorizeMember, ensureSafetyTables, findMemberPost, findReportedContent, memberDisplayName, memberEmail, shortText } from "../../lib/member-safety.mjs";
 
@@ -8,7 +9,8 @@ const blockedPair = `EXISTS (SELECT 1 FROM member_blocks
 const hiddenMember = "SELECT target_id FROM member_hidden_content WHERE kind='member'";
 const postKinds = new Set(["game", "match", "round", "event", "group"]);
 
-export async function onRequestPost({ request, env }) {
+export async function onRequestPost(context) {
+  const { request, env } = context;
   const body = await request.json().catch(() => null);
   if (!body || !env.DB) return reply({ error: "The request could not be processed." }, body ? 503 : 400);
   try {
@@ -18,7 +20,7 @@ export async function onRequestPost({ request, env }) {
     await ensureSafetyTables(env.DB);
     if (body.action === "report") return await fileReport(env.DB, member, body);
     if (body.action === "messages") return await listMessages(env.DB, member, body);
-    if (body.action === "send") return await sendMessage(env.DB, member, body);
+    if (body.action === "send") return await sendMessage(context, member, body);
     return reply({ error: "Unknown safety action." }, 400);
   } catch (error) {
     console.error("Member safety request failed", error?.name);
@@ -63,7 +65,7 @@ async function listMessages(db, member, body) {
   const cursor = before ? await db.prepare("SELECT id,created_at FROM member_messages WHERE id=? AND (sender_id=? OR recipient_id=?)")
     .bind(before, member.id, member.id).first() : null;
   if (before && !cursor) return reply({ error: "Refresh the inbox to load older messages." }, 404);
-  const { results } = await db.prepare(`SELECT msg.id, msg.sender_id, msg.body, msg.created_at, msg.post_context,
+  const { results } = await db.prepare(`SELECT msg.id, msg.sender_id, msg.body, msg.created_at, msg.post_context, msg.read_at,
       other.email,other.first_name,other.last_name,other.app_state_json
     FROM member_messages msg JOIN club_members other
       ON other.id=CASE WHEN msg.sender_id=? THEN msg.recipient_id ELSE msg.sender_id END
@@ -83,6 +85,7 @@ async function listMessages(db, member, body) {
     id: row.id, email: row.email, name: memberDisplayName(row), body: row.body,
     incoming: row.sender_id !== member.id, createdAt: row.created_at.replace(" ", "T") + "Z",
     post: row.post_context ? JSON.parse(row.post_context) : null,
+    unread: row.sender_id !== member.id && row.read_at == null,
   }));
   return reply({ ok: true, messages, nextBefore });
 }
@@ -107,7 +110,8 @@ async function getMessagePost(db, member, target, reference) {
   return hidden ? null : { kind, id, title: shortText(post.title || post.course || post.name || "Member post", 140) };
 }
 
-async function sendMessage(db, member, body) {
+async function sendMessage(context, member, body) {
+  const db = context.env.DB;
   const text = shortText(body.body, 2001);
   if (!text || text.length > 2000) return reply({ error: "Enter a message up to 2,000 characters." }, 400);
   if (hasObjectionableContent({ body: text })) return reply({ error: CONTENT_NOTICE }, 422);
@@ -117,7 +121,7 @@ async function sendMessage(db, member, body) {
   if (!/^[\da-f]{8}(?:-[\da-f]{4}){3}-[\da-f]{12}$/i.test(id)) return reply({ error: "Invalid message reference." }, 400);
   const post = body.post ? await getMessagePost(db, member, target, body.post) : null;
   if (body.post && !post) return reply({ error: "This post is unavailable. Start a new conversation to message the member directly." }, 404);
-  const context = post ? JSON.stringify(post) : null;
+  const postContext = post ? JSON.stringify(post) : null;
   const saved = await db.prepare(`INSERT INTO member_messages (id,sender_id,recipient_id,body,post_context,created_at)
     SELECT ?,sender.id,recipient.id,?,?,strftime('%Y-%m-%d %H:%M:%f','now') FROM club_members sender, club_members recipient
     WHERE sender.id=? AND sender.sync_token=? AND recipient.email=?
@@ -126,11 +130,14 @@ async function sendMessage(db, member, body) {
       AND NOT EXISTS (SELECT 1 FROM json_each(CASE WHEN json_valid(recipient.app_state_json) THEN recipient.app_state_json ELSE '{}' END, '$.profiles')
         WHERE lower(json_extract(value,'$.email'))=recipient.email AND json_extract(value,'$.allowMessages')=0)
     ON CONFLICT(id) DO NOTHING`)
-    .bind(id, text, context, member.id, body.syncToken, target, member.email, target, target, member.email).run();
-  if (saved.meta.changes) return reply({ ok: true, messageId: id }, 201);
+    .bind(id, text, postContext, member.id, body.syncToken, target, member.email, target, target, member.email).run();
+  if (saved.meta.changes) {
+    queueMemberAlert(context, member, target, post ? "post" : "message");
+    return reply({ ok: true, messageId: id }, 201);
+  }
   const existing = await db.prepare(`SELECT msg.id FROM member_messages msg JOIN club_members recipient ON recipient.id=msg.recipient_id
     WHERE msg.id=? AND msg.sender_id=? AND msg.body=? AND recipient.email=? AND msg.post_context IS ?`)
-    .bind(id, member.id, text, target, context).first();
+    .bind(id, member.id, text, target, postContext).first();
   return existing ? reply({ ok: true, messageId: id }) : reply({ error: "This member is unavailable for messages." }, 403);
 }
 
