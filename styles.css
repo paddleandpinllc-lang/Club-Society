@@ -4648,5 +4648,24 @@ body.modal-open { overflow:hidden; }
   .member-menu-page { width: calc(100% - 24px); padding-top: 14px; }
 }
 
-.society-bottom-nav .member-store-link { display: grid; place-items: center; text-decoration: none; font-family: inherit; font-weight: 800; text-align: center; }
-.society-bottom-nav .member-store-link:focus-visible { outline: 3px solid var(--green); outline-offset: 3px; }
+
+[data-society-panel="golfMessages"] [hidden] { display: none !important; }
+.member-thread-row {
+  display: grid;
+  gap: .3rem;
+  text-align: left;
+  overflow-wrap: anywhere;
+}
+.member-thread-row small, #memberThreadTopic { color: var(--muted); }
+.member-thread-message { max-width: min(92%, 40rem); overflow-wrap: anywhere; }
+.member-thread-message p { white-space: pre-wrap; }
+.member-thread-message.outgoing { justify-self: end; background: #e7f1e9; }
+#memberThreadPane h4, #memberConnectionsPane h4 { margin: 0; }
+.member-shop-landing .member-shop-button {
+  display: inline-block;
+  padding: .75rem 1rem;
+  border-radius: 12px;
+  background: #f5cf64;
+  color: #123d32;
+  font-weight: 800;
+}

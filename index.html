@@ -4,12 +4,12 @@
     <meta charset="utf-8">
     <meta name="viewport" content="width=device-width, initial-scale=1">
     <meta name="theme-color" content="#0b2231">
-    <meta name="app-version" content="2026-12-02-member-shop-2">
+    <meta name="app-version" content="2026-12-03-play-partners-1">
     <title>Club Society</title>
-    <link rel="icon" type="image/png" sizes="32x32" href="/favicon-32.png?v=2026-12-02-member-shop-2">
-    <link rel="apple-touch-icon" href="/apple-touch-icon.png?v=2026-12-02-member-shop-2">
-    <link rel="apple-touch-icon" sizes="180x180" href="/apple-touch-icon.png?v=2026-12-02-member-shop-2">
-    <link rel="manifest" href="/manifest.webmanifest?v=2026-12-02-member-shop-2">
+    <link rel="icon" type="image/png" sizes="32x32" href="/favicon-32.png?v=2026-12-03-play-partners-1">
+    <link rel="apple-touch-icon" href="/apple-touch-icon.png?v=2026-12-03-play-partners-1">
+    <link rel="apple-touch-icon" sizes="180x180" href="/apple-touch-icon.png?v=2026-12-03-play-partners-1">
+    <link rel="manifest" href="/manifest.webmanifest?v=2026-12-03-play-partners-1">
     <script>
       const localMemberPreviewHost = ["localhost", "127.0.0.1"].includes(window.location.hostname.toLowerCase()) && new URLSearchParams(window.location.search).has("member-preview");
       if (["clubsociety.app", "www.clubsociety.app", "club-society.pages.dev"].includes(window.location.hostname.toLowerCase()) || localMemberPreviewHost) {
@@ -24,9 +24,9 @@
       .member-host main > .view { display: none !important; }
       .member-host main > #societyApp { display: block !important; }
     </style>
-    <link rel="stylesheet" href="styles.css?v=2026-12-02-member-shop-2">
+    <link rel="stylesheet" href="styles.css?v=2026-12-03-play-partners-1">
     <link rel="stylesheet" href="/policies.css">
-    <link rel="stylesheet" href="/member-safety.css?v=2026-12-02-member-shop-2">
+    <link rel="stylesheet" href="/member-safety.css?v=2026-12-03-play-partners-1">
   </head>
   <body>
     <aside class="sidebar">
@@ -359,7 +359,7 @@
                     <p id="societyMemberLocation">Set your ZIP to discover play anywhere in the U.S.</p>
                   </div>
                   <button class="member-notification-button" data-society-tab="golfMessages" type="button" aria-label="Open messages">
-                    <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M18 8a6 6 0 0 0-12 0c0 7-3 7-3 9h18c0-2-3-2-3-9M9.7 21h4.6"/></svg>
+                    <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 5h16v12H9l-5 4zM8 9h8m-8 4h5"/></svg>
                   </button>
                 </header>
 
@@ -672,7 +672,8 @@
                 <div class="society-social-hero">
                   <p class="eyebrow">Connect Players</p>
                   <h3>Find members who want to be found.</h3>
-                  <p>Only discoverable members appear here. Tap a photo or name to preview the profile, add them as a friend, or start a message.</p>
+                  <p>Tap a member to send a message or ask them to be a Play Partner.</p>
+                  <button data-open-connections type="button">View connections</button>
                 </div>
                 <div class="member-scope-slot"></div>
                 <div class="society-search-card">
@@ -1041,17 +1042,38 @@
             <div class="society-tab" data-society-panel="golfMessages">
               <section class="society-section">
                 <button class="society-back-button" data-society-tab="home" type="button">Home</button>
-                <p class="eyebrow">Messages</p>
-                <h3>Member chat</h3>
-                <aside class="private-message-warning" role="note"><strong>Private-message safety</strong><span>Never share your home address, financial information, passwords, verification codes, or other sensitive personal information. <a href="/safety.html" target="_blank" rel="noopener">Read the Safety Notice</a>.</span></aside>
-                <form id="golfMessageForm" class="society-form">
-                  <p class="composer-help"><a href="mailto:feedback@clubsocietyapp.com">Having issues? Contact us</a></p>
-                  <input name="to" list="memberSuggestionList" placeholder="To: start typing a member name" autocomplete="off" required>
-                  <datalist id="memberSuggestionList"></datalist>
-                  <textarea name="body" rows="3" maxlength="2000" placeholder="Can you make 4:10 at Lane Creek?" required></textarea>
-                  <button class="primary" type="submit">Send Message</button>
-                </form>
-                <div id="golfMessageList" class="society-stack"></div>
+                <h3>Message Center</h3>
+                <nav class="society-filter-row" aria-label="Message Center sections">
+                  <button class="active" data-message-section="messages" type="button" aria-pressed="true">Conversations</button>
+                  <button data-message-section="connections" type="button" aria-pressed="false">Connections</button>
+                </nav>
+                <p id="memberInboxStatus" role="status" hidden></p>
+                <div id="memberConversationPane" class="society-stack">
+                  <button class="primary" data-new-member-message type="button">New message</button>
+                  <div id="golfMessageList" class="society-stack"></div>
+                  <button data-load-earlier-messages type="button" hidden>Load earlier messages</button>
+                </div>
+                <div id="memberThreadPane" class="society-stack" hidden>
+                  <button data-close-member-thread type="button">All conversations</button>
+                  <h4 id="memberThreadTitle" tabindex="-1"></h4>
+                  <p id="memberThreadTopic" hidden></p>
+                  <div id="memberThreadMessages" class="society-stack"></div>
+                  <button data-load-earlier-messages type="button" hidden>Load earlier messages</button>
+                  <aside class="private-message-warning" role="note"><strong>Private-message safety</strong><span>Never share your home address, financial information, passwords, verification codes, or other sensitive personal information. <a href="/safety.html" target="_blank" rel="noopener">Read the Safety Notice</a>.</span></aside>
+                  <form id="golfMessageForm" class="society-form">
+                    <p class="composer-help"><a href="mailto:feedback@clubsocietyapp.com">Having issues? Contact us</a></p>
+                    <label id="memberMessageRecipient">To<input name="to" list="memberSuggestionList" placeholder="Start typing a member name" autocomplete="off" required></label>
+                    <datalist id="memberSuggestionList"></datalist>
+                    <label>Message<textarea name="body" rows="3" maxlength="2000" placeholder="Write a message" required></textarea></label>
+                    <button class="primary" type="submit">Send message</button>
+                  </form>
+                </div>
+                <div id="memberConnectionsPane" class="society-stack" hidden>
+                  <div id="memberInboxRequests"></div>
+                  <h4>Play Partners</h4>
+                  <div id="memberPlayPartners" class="society-stack"></div>
+                  <button data-society-tab="connectPlayers" type="button">Find players</button>
+                </div>
               </section>
             </div>
 
@@ -1091,6 +1113,18 @@
                 <div class="society-legal-copy">
                   <strong>Club Society by Paddle + Pin</strong>
                   <p><a href="mailto:feedback@clubsocietyapp.com">feedback@clubsocietyapp.com</a></p>
+                </div>
+              </section>
+            </div>
+
+            <div class="society-tab" data-society-panel="shop">
+              <section class="society-section">
+                <button class="society-back-button" data-society-tab="home" type="button">Home</button>
+                <div class="society-social-hero member-shop-landing">
+                  <p class="eyebrow">Club Society member benefit</p>
+                  <h3>15% off Paddle + Pin</h3>
+                  <p>Enter <strong>SOCIETY15</strong> at checkout.</p>
+                  <a class="member-shop-button" href="https://www.paddleandpin.com/pages/clubsocietyapp" target="_blank" rel="noopener">Shop Club Society &rarr;</a>
                 </div>
               </section>
             </div>
@@ -1168,7 +1202,7 @@
               <button data-society-tab="findMenu" type="button">Find</button>
               <button data-society-tab="postMenu" type="button">Post</button>
               <button data-society-tab="events" type="button">Events</button>
-              <a class="member-store-link" href="https://www.paddleandpin.com/discount/SOCIETY15?redirect=%2Fpages%2Fclubsocietyapp" target="_blank" rel="noopener">Shop</a>
+              <button data-society-tab="shop" type="button">Shop</button>
             </nav>
           </div>
         </section>
@@ -1971,7 +2005,7 @@
       </section>
     </div>
 
-    <script src="app.js?v=2026-12-02-member-shop-2"></script>
+    <script src="app.js?v=2026-12-03-play-partners-1"></script>
   </body>
 </html>
 

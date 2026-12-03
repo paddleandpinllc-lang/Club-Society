@@ -8,6 +8,10 @@ import { onRequest as hostedEvent } from "../functions/api/member-event.js";
 import { hasObjectionableContent } from "../lib/member-content.mjs";
 
 const database = new DatabaseSync(":memory:");
+database.exec(`CREATE TABLE member_messages (
+  id TEXT PRIMARY KEY, sender_id INTEGER NOT NULL, recipient_id INTEGER NOT NULL,
+  body TEXT NOT NULL, created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+)`);
 class Statement {
   constructor(sql, values = []) { this.sql = sql; this.values = values; }
   bind(...values) { return new Statement(this.sql, values); }
@@ -129,8 +133,27 @@ assert.equal(evidence[0].evidence, validMessage.body);
 await moderate("hide", { reportId: recorded.reportId });
 assert.equal((await signed(safety, bailey, { action: "messages" })).messages.length, 0);
 
-await signed(connections, alex, { action: "request", targetEmail: bailey.email });
-await signed(connections, bailey, { action: "approve", targetEmail: alex.email });
+const postReference = { kind: "game", id: game.id, title: "Untrusted title" };
+const aboutGame = { action: "send", targetEmail: alex.email, body: "Is there a spot left?", messageId: randomUUID(), post: postReference };
+await signed(safety, casey, { ...aboutGame, post: { ...postReference, id: "unknown" } }, 404);
+await signed(safety, casey, aboutGame, 201);
+const [postReply] = (await signed(safety, alex, { action: "messages" })).messages;
+assert.equal(postReply.incoming, true);
+assert.deepEqual(postReply.post, { kind: "game", id: game.id, title: game.title });
+await signed(safety, alex, { ...aboutGame, targetEmail: casey.email, body: "Yes, see you there.", messageId: randomUUID() }, 201);
+const caseyThread = (await signed(safety, casey, { action: "messages" })).messages;
+assert.equal(caseyThread.length, 2);
+assert.ok(caseyThread.every((message) => message.post.title === game.title));
+
+const pending = await signed(connections, alex, { action: "request", targetEmail: bailey.email });
+assert.deepEqual(pending.connections.map(({ direction, status }) => ({ direction, status })), [{ direction: "outgoing", status: "pending" }]);
+await signed(connections, alex, { action: "approve", targetEmail: bailey.email }, 409);
+const crossed = await signed(connections, bailey, { action: "request", targetEmail: alex.email });
+assert.deepEqual(crossed.connections.map(({ direction, status }) => ({ direction, status })), [{ direction: "incoming", status: "pending" }]);
+
+const accepted = await signed(connections, bailey, { action: "approve", targetEmail: alex.email });
+assert.equal(accepted.connections[0].status, "approved");
+assert.equal((await signed(connections, alex, { action: "list" })).connections[0].status, "approved");
 const blocked = await signed(connections, bailey, { action: "block", targetEmail: alex.email });
 assert.equal(blocked.connections.length, 0);
 assert.equal(blocked.blocked[0].email, alex.email);

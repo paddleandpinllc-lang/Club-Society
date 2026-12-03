@@ -1,11 +1,12 @@
 import { CONTENT_NOTICE, hasObjectionableContent } from "../../lib/member-content.mjs";
-import { authorizeMember, ensureSafetyTables, findReportedContent, memberDisplayName, memberEmail, shortText } from "../../lib/member-safety.mjs";
+import { authorizeMember, ensureSafetyTables, findMemberPost, findReportedContent, memberDisplayName, memberEmail, shortText } from "../../lib/member-safety.mjs";
 
 const reportKinds = new Set(["profile", "dating", "game", "match", "round", "event", "group", "lesson", "message"]);
 const reportReasons = new Set(["Harassment or threats", "Hate or discrimination", "Explicit content", "Spam or scam", "Privacy or safety", "Other"]);
 const blockedPair = `EXISTS (SELECT 1 FROM member_blocks
   WHERE (blocker_email=? AND blocked_email=?) OR (blocker_email=? AND blocked_email=?))`;
 const hiddenMember = "SELECT target_id FROM member_hidden_content WHERE kind='member'";
+const postKinds = new Set(["game", "match", "round", "event", "group"]);
 
 export async function onRequestPost({ request, env }) {
   const body = await request.json().catch(() => null);
@@ -16,7 +17,7 @@ export async function onRequestPost({ request, env }) {
     if (!member) return reply({ error: "Sign in again to use member safety features." }, 401);
     await ensureSafetyTables(env.DB);
     if (body.action === "report") return await fileReport(env.DB, member, body);
-    if (body.action === "messages") return await listMessages(env.DB, member);
+    if (body.action === "messages") return await listMessages(env.DB, member, body);
     if (body.action === "send") return await sendMessage(env.DB, member, body);
     return reply({ error: "Unknown safety action." }, 400);
   } catch (error) {
@@ -57,8 +58,12 @@ async function fileReport(db, member, body) {
   return reply({ ok: true, reportId: id }, 201);
 }
 
-async function listMessages(db, member) {
-  const { results } = await db.prepare(`SELECT msg.id, msg.sender_id, msg.body, msg.created_at,
+async function listMessages(db, member, body) {
+  const before = shortText(body.before, 36);
+  const cursor = before ? await db.prepare("SELECT id,created_at FROM member_messages WHERE id=? AND (sender_id=? OR recipient_id=?)")
+    .bind(before, member.id, member.id).first() : null;
+  if (before && !cursor) return reply({ error: "Refresh the inbox to load older messages." }, 404);
+  const { results } = await db.prepare(`SELECT msg.id, msg.sender_id, msg.body, msg.created_at, msg.post_context,
       other.email,other.first_name,other.last_name,other.app_state_json
     FROM member_messages msg JOIN club_members other
       ON other.id=CASE WHEN msg.sender_id=? THEN msg.recipient_id ELSE msg.sender_id END
@@ -69,13 +74,37 @@ async function listMessages(db, member) {
         WHERE (blocker_email=? AND blocked_email=other.email) OR (blocker_email=other.email AND blocked_email=?))
       AND NOT EXISTS (SELECT 1 FROM member_hidden_content
         WHERE target_id=msg.sender_id AND kind='message' AND content_id=msg.id)
-    ORDER BY msg.created_at DESC,msg.id DESC LIMIT 100`)
-    .bind(member.id, member.id, member.id, member.id, member.email, member.email).all();
-  const messages = results.filter((row) => !hasObjectionableContent({ body: row.body })).map((row) => ({
+      AND (? IS NULL OR (msg.created_at,msg.id)<(?,?))
+    ORDER BY msg.created_at DESC,msg.id DESC LIMIT 101`)
+    .bind(member.id, member.id, member.id, member.id, member.email, member.email,
+      cursor?.created_at ?? null, cursor?.created_at ?? null, cursor?.id ?? null).all();
+  const nextBefore = results.length > 100 ? results[99].id : "";
+  const messages = results.slice(0, 100).filter((row) => !hasObjectionableContent({ body: row.body })).map((row) => ({
     id: row.id, email: row.email, name: memberDisplayName(row), body: row.body,
     incoming: row.sender_id !== member.id, createdAt: row.created_at.replace(" ", "T") + "Z",
+    post: row.post_context ? JSON.parse(row.post_context) : null,
   }));
-  return reply({ ok: true, messages });
+  return reply({ ok: true, messages, nextBefore });
+}
+
+async function getMessagePost(db, member, target, reference) {
+  const kind = shortText(reference?.kind, 20);
+  const id = shortText(reference?.id, 150);
+  if (!postKinds.has(kind) || !id) return null;
+  const recipient = await db.prepare("SELECT id,email,app_state_json FROM club_members WHERE email=?").bind(target).first();
+  if (!recipient) return null;
+  const prior = await db.prepare(`SELECT post_context FROM member_messages
+    WHERE ((sender_id=? AND recipient_id=?) OR (sender_id=? AND recipient_id=?))
+    AND json_extract(post_context,'$.kind')=? AND json_extract(post_context,'$.id')=? LIMIT 1`)
+    .bind(member.id, recipient.id, recipient.id, member.id, kind, id).first();
+  if (prior) return JSON.parse(prior.post_context);
+  const post = findMemberPost(recipient, kind, id);
+  const groupMembers = [post?.members, post?.invitees].flatMap((list) => Array.isArray(list) ? list : []);
+  if (!post || post.published === false || hasObjectionableContent(post)
+    || (kind === "group" && post.visibility === "private" && !groupMembers.some((email) => memberEmail(email) === member.email))) return null;
+  const hidden = await db.prepare("SELECT 1 FROM member_hidden_content WHERE target_id=? AND kind=? AND content_id=?")
+    .bind(recipient.id, kind, id).first();
+  return hidden ? null : { kind, id, title: shortText(post.title || post.course || post.name || "Member post", 140) };
 }
 
 async function sendMessage(db, member, body) {
@@ -86,18 +115,22 @@ async function sendMessage(db, member, body) {
   if (!target || target === member.email) return reply({ error: "Choose another member." }, 400);
   const id = shortText(body.messageId, 36);
   if (!/^[\da-f]{8}(?:-[\da-f]{4}){3}-[\da-f]{12}$/i.test(id)) return reply({ error: "Invalid message reference." }, 400);
-  const saved = await db.prepare(`INSERT INTO member_messages (id,sender_id,recipient_id,body)
-    SELECT ?,sender.id,recipient.id,? FROM club_members sender, club_members recipient
+  const post = body.post ? await getMessagePost(db, member, target, body.post) : null;
+  if (body.post && !post) return reply({ error: "This post is unavailable. Start a new conversation to message the member directly." }, 404);
+  const context = post ? JSON.stringify(post) : null;
+  const saved = await db.prepare(`INSERT INTO member_messages (id,sender_id,recipient_id,body,post_context,created_at)
+    SELECT ?,sender.id,recipient.id,?,?,strftime('%Y-%m-%d %H:%M:%f','now') FROM club_members sender, club_members recipient
     WHERE sender.id=? AND sender.sync_token=? AND recipient.email=?
       AND sender.id NOT IN (${hiddenMember}) AND recipient.id NOT IN (${hiddenMember})
       AND NOT ${blockedPair}
       AND NOT EXISTS (SELECT 1 FROM json_each(CASE WHEN json_valid(recipient.app_state_json) THEN recipient.app_state_json ELSE '{}' END, '$.profiles')
         WHERE lower(json_extract(value,'$.email'))=recipient.email AND json_extract(value,'$.allowMessages')=0)
     ON CONFLICT(id) DO NOTHING`)
-    .bind(id, text, member.id, body.syncToken, target, member.email, target, target, member.email).run();
+    .bind(id, text, context, member.id, body.syncToken, target, member.email, target, target, member.email).run();
   if (saved.meta.changes) return reply({ ok: true, messageId: id }, 201);
   const existing = await db.prepare(`SELECT msg.id FROM member_messages msg JOIN club_members recipient ON recipient.id=msg.recipient_id
-    WHERE msg.id=? AND msg.sender_id=? AND msg.body=? AND recipient.email=?`).bind(id, member.id, text, target).first();
+    WHERE msg.id=? AND msg.sender_id=? AND msg.body=? AND recipient.email=? AND msg.post_context IS ?`)
+    .bind(id, member.id, text, target, context).first();
   return existing ? reply({ ok: true, messageId: id }) : reply({ error: "This member is unavailable for messages." }, 403);
 }
 

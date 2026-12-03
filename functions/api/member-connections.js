@@ -1,4 +1,4 @@
-import { authorizeMember, ensureSafetyTables, memberDisplayName, memberEmail } from "../../lib/member-safety.mjs";
+import { authorizeMember, ensureSafetyTables, memberDisplayName, memberEmail, savedMemberProfile } from "../../lib/member-safety.mjs";
 
 export async function onRequestPost({ request, env }) {
   const body = await request.json().catch(() => null);
@@ -35,13 +35,18 @@ export async function onRequestPost({ request, env }) {
     } else if (action === "request") {
       const result = await db.prepare(`INSERT INTO member_connections (requester_email,target_email)
         SELECT ?,? WHERE EXISTS (${eligiblePair})
+          AND NOT EXISTS (SELECT 1 FROM member_connections WHERE requester_email=? AND target_email=? AND status IN ('pending','approved'))
         ON CONFLICT(requester_email,target_email) DO UPDATE SET status='pending',updated_at=CURRENT_TIMESTAMP
         WHERE member_connections.status<>'approved'`)
-        .bind(member.email, target, target, member.id, body.syncToken).run();
+        .bind(member.email, target, target, member.id, body.syncToken, target, member.email).run();
       if (!result.meta.changes && !await db.prepare(eligiblePair).bind(target, member.id, body.syncToken).first()) return reply({ error: "This member is unavailable for connections." }, 403);
     } else if (action === "approve" || action === "decline") {
-      await db.prepare("UPDATE member_connections SET status=?,updated_at=CURRENT_TIMESTAMP WHERE requester_email=? AND target_email=? AND status='pending'")
-        .bind(action === "approve" ? "approved" : "declined", target, member.email).run();
+      const status = action === "approve" ? "approved" : "declined";
+      const result = await db.prepare(`UPDATE member_connections SET status=?,updated_at=CURRENT_TIMESTAMP
+        WHERE requester_email=? AND target_email=? AND status='pending' AND EXISTS (${eligiblePair})`)
+        .bind(status, target, member.email, target, member.id, body.syncToken).run();
+      if (!result.meta.changes && !await db.prepare("SELECT 1 FROM member_connections WHERE requester_email=? AND target_email=? AND status=?")
+        .bind(target, member.email, status).first()) return reply({ error: "This request is no longer available." }, 409);
     } else if (action === "remove") {
       await removed.run();
     } else if (action !== "list") {
@@ -50,9 +55,10 @@ export async function onRequestPost({ request, env }) {
     const rows = await db.batch([
       db.prepare(`SELECT c.requester_email,c.target_email,c.status,m.first_name,m.last_name,m.email,m.app_state_json
         FROM member_connections c JOIN club_members m ON m.email=CASE WHEN c.requester_email=? THEN c.target_email ELSE c.requester_email END
-        WHERE (c.requester_email=? OR c.target_email=?) AND NOT EXISTS (SELECT 1 FROM member_blocks b
+        WHERE (c.requester_email=? OR c.target_email=?) AND m.id NOT IN (SELECT target_id FROM member_hidden_content WHERE kind='member')
+        AND ? NOT IN (SELECT target_id FROM member_hidden_content WHERE kind='member') AND NOT EXISTS (SELECT 1 FROM member_blocks b
           WHERE (b.blocker_email=m.email AND b.blocked_email=?) OR (b.blocked_email=m.email AND b.blocker_email=?))`)
-        .bind(member.email, member.email, member.email, member.email, member.email),
+        .bind(member.email, member.email, member.email, member.id, member.email, member.email),
       db.prepare(`SELECT m.email,m.first_name,m.last_name,m.app_state_json FROM member_blocks b
         JOIN club_members m ON m.email=b.blocked_email WHERE b.blocker_email=? ORDER BY b.created_at DESC`).bind(member.email),
     ]);
@@ -61,6 +67,7 @@ export async function onRequestPost({ request, env }) {
       connections: rows[0].results.map((row) => ({
         email: row.email, name: memberDisplayName(row), status: row.status,
         direction: row.target_email === member.email ? "incoming" : "outgoing",
+        allowMessages: savedMemberProfile(row).allowMessages !== false,
       })),
       blocked: rows[1].results.map((row) => ({ email: row.email, name: memberDisplayName(row) })),
     });
