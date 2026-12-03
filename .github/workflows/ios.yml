@@ -71,6 +71,10 @@ jobs:
           test -x "$app/ClubSociety"
           test -f "$app/Assets.car"
           plutil -lint "$app/Info.plist" "$app/PrivacyInfo.xcprivacy"
+          entitlements="$RUNNER_TEMP/ClubSociety-archive-entitlements.plist"
+          codesign -d --entitlements - "$app" > "$entitlements"
+          actual=$(/usr/libexec/PlistBuddy -c "Print :aps-environment" "$entitlements")
+          test "$actual" = production
       - name: Sign for App Store Connect and upload
         env:
           ASC_PRIVATE_KEY: ${{ secrets.ASC_PRIVATE_KEY }}
