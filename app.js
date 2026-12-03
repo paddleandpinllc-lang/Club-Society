@@ -110,7 +110,6 @@ let webPushRegistration = null;
 let webPushEnabled = false;
 let webPushBusy = false;
 let webPushStatusChecked = false;
-let nativePushAvailable = false;
 let nativePushEnabled = false;
 let nativePushBusy = false;
 let nativePushChecked = false;
@@ -2666,7 +2665,6 @@ function logoutSociety(saveBackup = true) {
     if (memberNativePushBridge()) detachMemberNativePush(state.cloudMemberSync);
     else detachMemberPush(state.cloudMemberSync);
   }
-  nativePushAvailable = false;
   nativePushEnabled = false;
   nativePushBusy = false;
   nativePushChecked = false;
@@ -4339,8 +4337,8 @@ function renderMemberUnread() {
     total ? `Open messages, ${total} unread ${total === 1 ? "item" : "items"}` : "Open messages");
   const pushButton = document.querySelector("#memberPushButton");
   if (pushButton) {
-    const isNative = Boolean(memberNativePushBridge());
-    pushButton.hidden = isNative ? !nativePushAvailable : !(webPushKey && webPushRegistration?.pushManager);
+    const isNative = isMemberIPhoneApp();
+    pushButton.hidden = !isNative && !(webPushKey && webPushRegistration?.pushManager);
     pushButton.disabled = isNative ? nativePushBusy : webPushBusy;
     const enabled = isNative ? nativePushEnabled : webPushEnabled;
     pushButton.textContent = enabled ? "Turn off push notifications" : "Enable push notifications";
@@ -4402,6 +4400,10 @@ function memberNativePushBridge() {
   return window.webkit?.messageHandlers?.clubSocietyPush;
 }
 
+function isMemberIPhoneApp() {
+  return Boolean(memberNativePushBridge()) || navigator.userAgent.includes("ClubSocietyIOS/");
+}
+
 async function refreshMemberNativePush(force = false) {
   const bridge = memberNativePushBridge();
   if (!bridge || !canUseMemberCloudSync() || nativePushBusy || (nativePushChecked && !force)) return;
@@ -4411,11 +4413,10 @@ async function refreshMemberNativePush(force = false) {
     const device = await bridge.postMessage("status");
     if (state.cloudMemberSync.token !== token) return;
     const result = await memberSafetyRequest("member-native-push", { action: "status", installation: device.installation });
-    if (state.cloudMemberSync.token !== token) return;
-    nativePushAvailable = result.available;
+    if (state.cloudMemberSync.token !== token || nativePushBusy) return;
     nativePushEnabled = result.enabled && device.authorization === "allowed";
     renderMemberUnread();
-    if (nativePushEnabled && nativePushAvailable) {
+    if (nativePushEnabled && result.available) {
       const registration = await bridge.postMessage("refresh");
       if (state.cloudMemberSync.token !== token || nativePushBusy) return;
       const refreshed = await memberSafetyRequest("member-native-push", { action: "refresh", ...registration });
@@ -4430,11 +4431,19 @@ async function refreshMemberNativePush(force = false) {
 }
 
 async function toggleMemberNativePush(bridge) {
-  if (!nativePushAvailable || nativePushBusy || !canUseMemberCloudSync()) return;
+  if (nativePushBusy) return;
+  if (!bridge) {
+    setMemberPushStatus("Open TestFlight, update Club Society to build 9 or later, then reopen Community.");
+    return;
+  }
+  if (!canUseMemberCloudSync()) {
+    setMemberPushStatus("Sign out and sign back in to connect this iPhone to your Club Society account.");
+    return;
+  }
   const token = state.cloudMemberSync.token;
   const turningOff = nativePushEnabled;
   nativePushBusy = true;
-  setMemberPushStatus("");
+  setMemberPushStatus(turningOff ? "Turning off notifications…" : "Setting up notifications…");
   renderMemberUnread();
   try {
     const device = await bridge.postMessage(turningOff ? "clear" : "enable");
@@ -4470,7 +4479,7 @@ async function detachMemberNativePush({ email, token }) {
 }
 
 function memberWebPushSupported() {
-  return !memberNativePushBridge() && "serviceWorker" in navigator && "PushManager" in window && "Notification" in window;
+  return !isMemberIPhoneApp() && "serviceWorker" in navigator && "PushManager" in window && "Notification" in window;
 }
 
 async function refreshMemberPushStatus() {
@@ -4504,8 +4513,7 @@ function setMemberPushStatus(message) {
 }
 
 async function toggleMemberPush() {
-  const bridge = memberNativePushBridge();
-  if (bridge) return toggleMemberNativePush(bridge);
+  if (isMemberIPhoneApp()) return toggleMemberNativePush(memberNativePushBridge());
   if (!webPushKey || !webPushRegistration?.pushManager || webPushBusy) return;
   const token = state.cloudMemberSync.token;
   const push = webPushRegistration.pushManager;
