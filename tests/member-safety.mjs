@@ -164,6 +164,7 @@ globalThis.fetch = async (endpoint, request) => {
     const token = new URL(endpoint).pathname.split("/").at(-1);
     assert.equal(request.headers["apns-topic"], "com.paddleandpin.clubsociety");
     assert.equal(request.headers["apns-push-type"], "alert");
+    assert.equal(request.redirect, "manual");
     const jwt = request.headers.Authorization.replace("bearer ", "");
     const [header, claims, signature] = jwt.split(".");
     assert.deepEqual(JSON.parse(Buffer.from(header, "base64url")), { alg: "ES256", kid: "TESTKEY001" });
@@ -175,7 +176,7 @@ globalThis.fetch = async (endpoint, request) => {
   }
   assert.ok(Object.values(recipientSubscriptions).includes(endpoint));
   assert.equal(new Headers(request.headers).get("Content-Encoding"), "aes128gcm");
-  assert.equal(request.redirect, "error");
+  assert.equal(request.redirect, "manual");
   const bytes = Buffer.from(request.body);
   const salt = bytes.subarray(0, 16);
   const serverKey = bytes.subarray(21, 21 + bytes[20]);
