@@ -4395,13 +4395,18 @@ function renderGolfMessages() {
 }
 
 function openLinkedMemberInbox() {
-  if (!["messages", "connections"].includes(pendingAlertInbox) || !hasSocietyAccess() || !document.querySelector("#memberChatBadge")) return;
-  memberMessageSection = pendingAlertInbox;
+  const section = pendingAlertInbox;
+  if (!["home", "messages", "connections"].includes(section) || !hasSocietyAccess() || !document.querySelector("#memberChatBadge")) return;
   pendingAlertInbox = null;
-  memberThread = null;
   const url = new URL(window.location.href);
   url.searchParams.delete("inbox");
   window.history.replaceState(null, "", url);
+  if (section === "home") {
+    setSocietyTab("home");
+    return;
+  }
+  memberMessageSection = section;
+  memberThread = null;
   setSocietyTab("golfMessages");
 }
 

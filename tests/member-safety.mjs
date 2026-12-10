@@ -218,6 +218,33 @@ globalThis.fetch = async (endpoint, request) => {
   brokerCalls.push({ endpoint, ...JSON.parse(plaintext.subarray(0, delimiter).toString()) });
   return new Response(null, { status: 201 });
 };
+const pushEvent = { ...memberEvent, id: "event-push", title: "Sunday Pickleball Social", date: "2099-02-13" };
+await stateSave(alex, { memberEvents: [pushEvent] });
+const pushRsvp = { action: "reserve", ownerEmail: alex.email, eventId: pushEvent.id, title: "Untrusted title" };
+const pushCancel = { ...pushRsvp, action: "cancel" };
+await Promise.all([signed(reservations, bailey, pushRsvp), signed(reservations, bailey, pushRsvp)]);
+await Promise.all([signed(reservations, bailey, pushCancel), signed(reservations, bailey, pushCancel)]);
+await signed(reservations, alex, pushRsvp);
+await signed(reservations, alex, pushCancel);
+await signed(reservations, bailey, { ...pushRsvp, eventId: "missing-event" }, 404);
+const rsvpBody = "Someone RSVP’d for your event.\nSunday Pickleball Social";
+const cancelBody = "Someone canceled their event RSVP.\nSunday Pickleball Social";
+assert.deepEqual(brokerCalls, [rsvpBody, cancelBody].map((body) => ({
+  endpoint: recipientSubscriptions.alex, title: "Club Society", body, url: "/?app=1",
+})));
+assert.deepEqual(appleCalls, [rsvpBody, cancelBody].map((body) => ({
+  token: alexDevice.deviceToken, body: { aps: { alert: { title: "Club Society", body }, sound: "default" } },
+})));
+await signed(reservations, casey, pushRsvp);
+await signed(connections, alex, { action: "block", targetEmail: casey.email });
+await signed(reservations, casey, pushCancel);
+await signed(reservations, casey, pushRsvp, 409);
+await signed(connections, alex, { action: "unblock", targetEmail: casey.email });
+assert.equal(brokerCalls.length, 3, "Blocked cancellations and new RSVP attempts do not send web push");
+assert.equal(appleCalls.length, 3, "Blocked cancellations and new RSVP attempts do not send Apple push");
+brokerCalls.length = 0;
+appleCalls.length = 0;
+
 const validMessage = { action: "send", targetEmail: bailey.email, body: "Would you like to play at four?", messageId: randomUUID() };
 await signed(safety, alex, { ...validMessage, body: "send me your verification code" }, 422);
 await signed(safety, alex, validMessage, 201);

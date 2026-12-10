@@ -1,4 +1,4 @@
-const APP_VERSION = "2026-12-10-event-rsvp-management-1";
+const APP_VERSION = "2026-12-10-event-rsvp-alerts-1";
 const CACHE_NAME = `club-society-${APP_VERSION}`;
 const versioned = (path) => `${path}?v=${encodeURIComponent(APP_VERSION)}`;
 const ASSETS = [
@@ -87,14 +87,14 @@ self.addEventListener("push", (event) => {
 self.addEventListener("notificationclick", (event) => {
   event.notification.close();
   const link = new URL(event.notification.data?.url || "/", self.location.origin);
-  const inbox = link.origin === self.location.origin && link.searchParams.get("inbox") === "connections"
-    ? "connections" : "messages";
+  const section = link.origin === self.location.origin ? link.searchParams.get("inbox") : null;
+  const inbox = ["messages", "connections"].includes(section) ? section : "";
   event.waitUntil(self.clients.matchAll({ type: "window" }).then((openClients) => {
     const existing = openClients.find((client) => new URL(client.url).pathname === "/");
     if (existing) {
-      existing.postMessage({ type: "open-member-inbox", section: inbox });
+      existing.postMessage({ type: "open-member-inbox", section: inbox || "home" });
       return existing.focus();
     }
-    return self.clients.openWindow(`/?app=1&inbox=${inbox}`);
+    return self.clients.openWindow(inbox ? `/?app=1&inbox=${inbox}` : "/?app=1");
   }));
 });

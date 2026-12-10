@@ -1,4 +1,5 @@
 import { hasObjectionableContent } from "../../lib/member-content.mjs";
+import { queueMemberAlert } from "../../lib/member-alerts.mjs";
 import { authorizeMember, ensureSafetyTables, findMemberPost, memberDisplayName, memberEmail, shortText } from "../../lib/member-safety.mjs";
 
 const eligibleEventOwner = (eventId) => "owner.id NOT IN (SELECT target_id FROM member_hidden_content WHERE kind='member') AND "
@@ -6,7 +7,8 @@ const eligibleEventOwner = (eventId) => "owner.id NOT IN (SELECT target_id FROM 
   + "AND NOT EXISTS (SELECT 1 FROM member_blocks b WHERE (b.blocker_email=viewer.email AND b.blocked_email=owner.email) "
   + "OR (b.blocker_email=owner.email AND b.blocked_email=viewer.email))";
 
-export async function onRequestPost({ request, env }) {
+export async function onRequestPost(context) {
+  const { request, env } = context;
   const body = await request.json().catch(() => null);
   const db = env.DB;
   if (!body || !db) return reply({ error: "Event reservations are unavailable." }, body ? 503 : 400);
@@ -24,22 +26,33 @@ export async function onRequestPost({ request, env }) {
       return await eventAttendees(db, member.id, token, eventId);
     }
     if (action !== "list" && (!eventId || !ownerEmail)) return reply({ error: "Choose a member event." }, 400);
+    const owner = action === "list" ? null : await db.prepare(
+      "SELECT id,email,app_state_json, EXISTS (SELECT 1 FROM member_hidden_content "
+      + "WHERE (target_id=club_members.id AND kind='event' AND content_id=?) OR (target_id=? AND kind='member')) AS alert_hidden "
+      + "FROM club_members WHERE email=?",
+    ).bind(eventId, member.id, ownerEmail).first();
     if (action === "reserve") {
-      const owner = await db.prepare("SELECT id,email,app_state_json FROM club_members WHERE email=?").bind(ownerEmail).first();
       const event = owner && activeEvent(owner, eventId);
       if (!event) return reply({ error: "This event is no longer available for RSVPs." }, 404);
-      await db.prepare(
+      const saved = await db.prepare(
         "INSERT OR IGNORE INTO member_event_reservations (member_id,owner_id,event_id) "
         + "SELECT viewer.id,owner.id,?1 FROM club_members viewer, club_members owner "
         + "WHERE viewer.id=?2 AND viewer.sync_token=?3 AND owner.id=?4 AND owner.app_state_json IS ?5 AND "
         + eligibleEventOwner("?1"),
       ).bind(eventId, member.id, token, owner.id, owner.app_state_json).run();
-    } else if (action === "cancel") {
-      await db.prepare(
+      if (saved.meta.changes && owner.id !== member.id && !owner.alert_hidden) {
+        queueMemberAlert(context, member, owner.email, "eventRsvp", event.title || event.name);
+      }
+    } else if (action === "cancel" && owner) {
+      const canceled = await db.prepare(
         "DELETE FROM member_event_reservations WHERE member_id=?1 AND event_id=?2 "
-        + "AND owner_id=(SELECT id FROM club_members WHERE email=?3) "
+        + "AND owner_id=?3 "
         + "AND EXISTS (SELECT 1 FROM club_members WHERE id=?1 AND sync_token=?4)",
-      ).bind(member.id, eventId, ownerEmail, token).run();
+      ).bind(member.id, eventId, owner.id, token).run();
+      if (canceled.meta.changes && owner.id !== member.id && !owner.alert_hidden) {
+        const event = visibleEvent(owner, eventId);
+        if (event) queueMemberAlert(context, member, owner.email, "eventRsvpCanceled", event.title || event.name);
+      }
     }
     const { results } = await db.prepare(
       "SELECT r.event_id,owner.email,owner.app_state_json FROM member_event_reservations r "
