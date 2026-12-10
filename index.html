@@ -4,12 +4,12 @@
     <meta charset="utf-8">
     <meta name="viewport" content="width=device-width, initial-scale=1">
     <meta name="theme-color" content="#0b2231">
-    <meta name="app-version" content="2026-12-03-compact-preferences-1">
+    <meta name="app-version" content="2026-12-10-member-connections-reservations-1">
     <title>Club Society</title>
-    <link rel="icon" type="image/png" sizes="32x32" href="/favicon-32.png?v=2026-12-03-compact-preferences-1">
-    <link rel="apple-touch-icon" href="/apple-touch-icon.png?v=2026-12-03-compact-preferences-1">
-    <link rel="apple-touch-icon" sizes="180x180" href="/apple-touch-icon.png?v=2026-12-03-compact-preferences-1">
-    <link rel="manifest" href="/manifest.webmanifest?v=2026-12-03-compact-preferences-1">
+    <link rel="icon" type="image/png" sizes="32x32" href="/favicon-32.png?v=2026-12-10-member-connections-reservations-1">
+    <link rel="apple-touch-icon" href="/apple-touch-icon.png?v=2026-12-10-member-connections-reservations-1">
+    <link rel="apple-touch-icon" sizes="180x180" href="/apple-touch-icon.png?v=2026-12-10-member-connections-reservations-1">
+    <link rel="manifest" href="/manifest.webmanifest?v=2026-12-10-member-connections-reservations-1">
     <script>
       const localMemberPreviewHost = ["localhost", "127.0.0.1"].includes(window.location.hostname.toLowerCase()) && new URLSearchParams(window.location.search).has("member-preview");
       if (["clubsociety.app", "www.clubsociety.app", "club-society.pages.dev"].includes(window.location.hostname.toLowerCase()) || localMemberPreviewHost) {
@@ -24,9 +24,9 @@
       .member-host main > .view { display: none !important; }
       .member-host main > #societyApp { display: block !important; }
     </style>
-    <link rel="stylesheet" href="styles.css?v=2026-12-03-compact-preferences-1">
+    <link rel="stylesheet" href="styles.css?v=2026-12-10-member-connections-reservations-1">
     <link rel="stylesheet" href="/policies.css">
-    <link rel="stylesheet" href="/member-safety.css?v=2026-12-03-compact-preferences-1">
+    <link rel="stylesheet" href="/member-safety.css?v=2026-12-10-member-connections-reservations-1">
   </head>
   <body>
     <aside class="sidebar">
@@ -268,14 +268,23 @@
                       <label><input name="interests" type="checkbox" value="Lessons & Clinics"> Lessons &amp; Clinics</label>
                       <label><input name="interests" type="checkbox" value="Charity Events"> Charity Events</label>
                     </fieldset>
-                    <select name="pickleballLevel">
-                      <option value="">Pickleball level</option>
-                      <option>2.5 Beginner</option>
-                      <option>3.0 Novice</option>
-                      <option>3.5 Intermediate</option>
-                      <option>4.0+ Advanced</option>
-                    </select>
-                    <input name="handicap" placeholder="Golf handicap (optional)">
+                    <label>Pickleball skill (optional)
+                      <select name="pickleballLevel">
+                        <option value="">Choose a level</option>
+                        <option>Beginner (1.0–2.0)</option>
+                        <option>Novice (2.5)</option>
+                        <option>Intermediate (3.0)</option>
+                        <option>Advanced (3.5+)</option>
+                      </select>
+                    </label>
+                    <label>Golf handicap (optional)
+                      <select name="handicap">
+                        <option value="">Choose a handicap range</option>
+                        <option>Under 10</option>
+                        <option>10–20</option>
+                        <option>20+</option>
+                      </select>
+                    </label>
                     <textarea name="bio" rows="2" minlength="20" placeholder="Brief player profile: how you play, when you play, and what you are looking for" required></textarea>
                     <p class="signup-profile-note">A brief player profile is required before connecting with other members. You can update it anytime.</p>
                     <div class="form-pair">
@@ -395,7 +404,10 @@
                   <small>Defaults to 25 miles from the ZIP in your profile. Expand it anytime.</small>
                 </form>
 
-                <section id="memberPreferenceSummary" class="member-preference-summary" aria-labelledby="memberPreferenceHeading"></section>
+                <button class="member-connections-shortcut" data-open-connections type="button">
+                  <span><strong>Connections</strong><small>Play Partners and requests</small></span>
+                  <span aria-hidden="true">&rarr;</span>
+                </button>
 
                 <div class="member-quick-actions" aria-label="Member shortcuts">
                   <button data-home-find type="button"><span>⌖</span><strong>Find</strong><small>Players &amp; games</small></button>
@@ -434,7 +446,7 @@
 
                 <section class="society-profile-activity-grid member-activity-summary">
                   <article class="society-activity-card">
-                    <div class="society-section-head compact"><div><span class="society-kicker">My RSVPs</span><h3>Coming up</h3></div></div>
+                    <div class="society-section-head compact"><div><h3>My Reservations</h3></div></div>
                     <div id="myRsvpList" class="society-mini-list"></div>
                   </article>
                   <article class="society-activity-card">
@@ -493,6 +505,26 @@
                       <label><input name="interests" type="checkbox" value="Tournaments"> Tournaments</label>
                       <label><input name="interests" type="checkbox" value="Lessons & Clinics"> Lessons &amp; Clinics</label>
                       <label><input name="interests" type="checkbox" value="Charity Events"> Charity Events</label>
+                    </fieldset>
+                    <fieldset class="member-skill-picker">
+                      <legend>Playing levels (optional)</legend>
+                      <label>Pickleball skill
+                        <select name="pickleballLevel">
+                          <option value="">Choose a level</option>
+                          <option>Beginner (1.0–2.0)</option>
+                          <option>Novice (2.5)</option>
+                          <option>Intermediate (3.0)</option>
+                          <option>Advanced (3.5+)</option>
+                        </select>
+                      </label>
+                      <label>Golf handicap
+                        <select name="handicap">
+                          <option value="">Choose a handicap range</option>
+                          <option>Under 10</option>
+                          <option>10–20</option>
+                          <option>20+</option>
+                        </select>
+                      </label>
                     </fieldset>
                     <label class="profile-radius-field">Home-area radius
                       <select name="searchRadius">
@@ -687,7 +719,6 @@
                   </div>
                 </div>
                 <div id="societyConnectionRequests" class="society-stack"></div>
-                <div id="societyProfilePreview" class="society-profile-preview"></div>
                 <div id="societyFriendResults" class="society-friend-stack"></div>
               </section>
             </div>
@@ -905,6 +936,7 @@
                   <button data-member-event-filter="tournament" type="button">Tournaments</button>
                   <button data-member-event-filter="social" type="button">Social</button>
                 </div>
+                <p id="memberReservationStatus" class="member-reservation-status" role="status"></p>
                 <div id="memberEventList" class="society-stack"></div>
                 <button class="primary member-post-event-link" data-society-tab="memberEventCreate" type="button">Post an Event</button>
               </section>
@@ -1135,6 +1167,11 @@
               </section>
             </div>
 
+            <dialog class="member-safety-dialog" id="societyProfilePreview" aria-labelledby="societyProfilePreviewName">
+              <h3 id="societyProfilePreviewName"></h3>
+              <div id="societyProfilePreviewDetails"></div>
+              <form method="dialog"><button type="submit" autofocus>Close</button></form>
+            </dialog>
             <dialog class="member-safety-dialog" id="memberPostEditor" aria-labelledby="memberPostEditorTitle">
               <h3 id="memberPostEditorTitle">Edit post</h3>
               <div id="memberPostEditorFields"></div>
@@ -2011,7 +2048,7 @@
       </section>
     </div>
 
-    <script src="app.js?v=2026-12-03-compact-preferences-1"></script>
+    <script src="app.js?v=2026-12-10-member-connections-reservations-1"></script>
   </body>
 </html>
 

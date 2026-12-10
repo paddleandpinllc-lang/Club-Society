@@ -14,6 +14,7 @@ const isStandaloneLaunch = MEMBER_APP_HOSTS.has(currentHost) || isLocalMemberPre
 const isDashboardLaunch = (!isLocalMemberPreview && LOCAL_DASHBOARD_HOSTS.has(currentHost)) || window.location.protocol === "file:";
 const isUnsupportedHostedLaunch = !isStandaloneLaunch && !isDashboardLaunch;
 const DEFAULT_LOCATION = { street: "", city: "Watkinsville", state: "GA", zip: "30677" };
+const profileSentences = typeof Intl.Segmenter === "function" ? new Intl.Segmenter("en", { granularity: "sentence" }) : null;
 const DEFAULT_PUBLIC_VIEW = {
   headline: "Find your next game",
   intro: "Browse published Club Society events, RSVP, and join the waitlist when an event fills up.",
@@ -98,6 +99,10 @@ let memberContentRules;
 let memberSafetyBlocks = [];
 let memberInbox = [];
 let memberConnections = [];
+let memberReservations = [];
+let reservationRequest = 0;
+let reservationPending = false;
+let reservationLoadFailed = false;
 let connectionRequest = 0;
 let connectionActionPending = false;
 let memberMessageSection = "messages";
@@ -147,7 +152,6 @@ const els = {
   memberDiscoveryRadius: document.querySelector("#memberDiscoveryRadius"),
   memberDiscoveryNote: document.querySelector("#memberDiscoveryNote"),
   memberDiscoveryList: document.querySelector("#memberDiscoveryList"),
-  memberPreferenceSummary: document.querySelector("#memberPreferenceSummary"),
   memberUpcomingEvents: document.querySelector("#memberUpcomingEvents"),
   memberEventList: document.querySelector("#memberEventList"),
   societyFavoriteCount: document.querySelector("#societyFavoriteCount"),
@@ -505,7 +509,6 @@ function loadState() {
     societyFriendRequests: [],
     societyBlockedMembers: [],
     societyFriendFilter: "all",
-    selectedSocietyProfileId: "",
     clubGroups: [],
     casualMatches: [],
     casualMatchFilter: "all",
@@ -612,7 +615,6 @@ function normalizeState(data) {
   data.societyFriendRequests = data.societyFriendRequests || [];
   data.societyBlockedMembers = data.societyBlockedMembers || [];
   data.societyFriendFilter = data.societyFriendFilter || "all";
-  data.selectedSocietyProfileId = data.selectedSocietyProfileId || "";
   data.clubGroups = data.clubGroups || [];
   data.casualMatches = data.casualMatches || [];
   data.casualMatchFilter = data.casualMatchFilter || "all";
@@ -1777,9 +1779,7 @@ function handleSocietyAppClick(event) {
 
   const profileToggle = event.target.closest("[data-profile-toggle]");
   if (profileToggle) {
-    const fromPreferences = profileToggle.dataset.profileToggle === "preferences";
-    toggleSocietyProfileDrawer(fromPreferences ? true : undefined);
-    if (fromPreferences) els.societyProfileDrawer.scrollIntoView({ block: "start" });
+    toggleSocietyProfileDrawer();
     return;
   }
 
@@ -1912,7 +1912,9 @@ function handleSocietyAppClick(event) {
 
   const societyEventRsvpButton = event.target.closest("[data-society-event-rsvp]");
   if (societyEventRsvpButton) {
-    openEventRsvp(societyEventRsvpButton.dataset.societyEventRsvp);
+    const { societyEventRsvp, eventOwner } = societyEventRsvpButton.dataset;
+    if (isStandaloneLaunch) syncMemberReservations("reserve", societyEventRsvp, eventOwner);
+    else openEventRsvp(societyEventRsvp);
     return;
   }
 
@@ -2069,7 +2071,11 @@ function setSocietyTab(tab) {
   });
   renderMemberSearchScopes();
   if (tab === "home") updateSocietyHome();
-  if (tab === "events") renderMemberEvents();
+  if (tab === "events") {
+    document.querySelector("#memberReservationStatus").textContent = "";
+    renderMemberEvents();
+    if (isStandaloneLaunch) syncMemberReservations();
+  }
   if (tab === "partners") renderCasualMatches();
   if (tab === "connectPlayers") {
     renderSocietyFriends();
@@ -2293,34 +2299,6 @@ function memberSportLabel(sport) {
   return "Golf + Pickleball";
 }
 
-function renderMemberPreferenceSummary(profile = currentSocietyProfile()) {
-  if (!els.memberPreferenceSummary) return;
-  const sport = profile?.preferredSport || "both";
-  const sportLabel = memberSportLabel(sport);
-  const selectedSports = sport === "both" ? ["Golf", "Pickleball"] : [sportLabel];
-  const interests = normalizeMemberInterests(profile?.interests, sport)
-    .filter((interest) => !selectedSports.includes(interest));
-  const radius = normalizeMemberRadius(profile?.searchRadius);
-  const location = profile?.zip ? `${radius} miles from ${profile.zip}` : `${radius} miles from your home ZIP`;
-  const publicName = publicMemberName(profile, "Club Society member");
-  els.memberPreferenceSummary.innerHTML = `
-    <header class="member-preference-header">
-      <div class="member-preference-overview">
-        <h3 id="memberPreferenceHeading">Your preferences</h3>
-        <div class="member-preference-scope">
-          <strong>${escapeHtml(sportLabel)}</strong>
-          <span>${escapeHtml(location)}</span>
-        </div>
-      </div>
-      <button data-profile-toggle="preferences" type="button" aria-controls="societyProfileDrawer" aria-label="Edit your preferences">Edit</button>
-    </header>
-    ${interests.length ? `<ul class="member-preference-interests" aria-label="Other interests">
-      ${interests.map((interest) => `<li>${escapeHtml(interest)}</li>`).join("")}
-    </ul>` : ""}
-    <p class="member-preference-name">Shown to members as <strong>${escapeHtml(publicName)}</strong></p>
-  `;
-}
-
 function updateSocietyHome() {
   const hasAccess = hasSocietyAccess();
   document.querySelector(".society-phone-shell")?.classList.toggle("society-guest-mode", !hasAccess);
@@ -2356,7 +2334,7 @@ function updateSocietyHome() {
   updateSocietyAvatar(profile);
   renderSocietyFriends();
   renderProfileActivity();
-  renderMemberPreferenceSummary(profile);
+  if (isStandaloneLaunch) syncMemberReservations();
   renderMemberDiscovery();
   renderMemberUpcomingEvents();
   renderMemberSearchScopes();
@@ -2477,7 +2455,7 @@ function renderMemberDiscovery() {
 
 function memberEventItems({ applyFilter = true } = {}) {
   const localMemberEvents = state.memberEvents.map((item) => ({ ...item, name: item.title, venue: item.location }));
-  const remoteMemberEvents = state.memberActivity.filter((item) => item.type === "event").map((item) => ({ ...item, name: item.title, venue: item.location }));
+  const remoteMemberEvents = state.memberActivity.filter((item) => item.type === "event").map((item) => ({ ...item, name: item.title, venue: item.location, date: item.day }));
   const radius = Number(state.memberSearchRadius || 25);
   const requestedZip = state.memberHomeNationwide ? "" : activeMemberSearchZip();
   const preferredSport = state.memberHomeSport || currentSocietyProfile()?.preferredSport || "both";
@@ -2507,7 +2485,9 @@ function renderMemberEvents() {
     button.classList.toggle("active", button.dataset.memberEventFilter === state.memberEventFilter);
   });
   const events = memberEventItems();
-  els.memberEventList.innerHTML = events.length ? events.map((item) => `
+  els.memberEventList.innerHTML = events.length ? events.map((item) => {
+    const reserved = memberReservations.some((reservation) => reservation.id === item.id && reservation.ownerEmail === item.ownerEmail);
+    return `
     <article class="society-list-card member-event-card">
       <strong>${escapeHtml(item.name)}</strong>
       <span>${escapeHtml(item.sport || "Club Society")} · ${escapeHtml(item.date || item.day || "Date announced by host")}${item.time ? ` at ${escapeHtml(formatDisplayTime(item.time))}` : ""}${Number.isFinite(Number(item.milesAway)) ? ` · ${Number(item.milesAway).toFixed(1)} miles away` : ""}</span>
@@ -2515,12 +2495,39 @@ function renderMemberEvents() {
       <p class="event-contact-line">${escapeHtml([item.cost ? `Cost: ${item.cost}` : "", item.contactName, item.contactEmail, item.contactPhone].filter(Boolean).join(" · "))}</p>
       <div class="society-post-actions">
         ${item.website ? `<a href="${escapeHtml(item.website)}" target="_blank" rel="noopener">Event website</a>` : `<span>${escapeHtml(item.capacity ? `${item.capacity} spots` : "Member event")}</span>`}
-        <button data-society-event-rsvp="${escapeHtml(item.id)}" type="button">RSVP</button>
+        ${item.ownerEmail || !isStandaloneLaunch ? `<button data-society-event-rsvp="${escapeHtml(item.id)}" data-event-owner="${escapeHtml(item.ownerEmail || "")}" type="button" ${reserved ? "disabled" : ""}>${reserved ? "RSVP saved" : "RSVP"}</button>` : ""}
         ${item.ownerEmail === state.societySessionEmail ? "" : `<button data-society-event-message="${escapeHtml(item.id)}" type="button">Message</button>`}
         ${memberPostActions("memberEvents", item)}
         ${memberSafetyActions(item.ownerEmail, "event", item.id, item.ownerName)}
       </div>
-    </article>`).join("") : `<div class="empty">No member events were found in this area. Expand the search distance or post the first event.</div>`;
+    </article>`;
+  }).join("") : `<div class="empty">No member events were found in this area. Expand the search distance or post the first event.</div>`;
+}
+
+async function syncMemberReservations(action = "list", eventId, ownerEmail) {
+  if (!hasSocietyAccess() || reservationPending || (action === "list" && !canUseMemberCloudSync())) return;
+  const request = ++reservationRequest;
+  const saving = action === "reserve";
+  reservationPending = saving;
+  const status = document.querySelector("#memberReservationStatus");
+  if (saving) status.textContent = "Saving your RSVP…";
+  try {
+    const result = await memberSafetyRequest("member-reservations", { action, eventId, ownerEmail });
+    if (request !== reservationRequest) return;
+    memberReservations = result.reservations;
+    reservationLoadFailed = false;
+    if (saving) status.textContent = "RSVP saved. Find it under My Reservations on Home.";
+    if (state.activeSocietyTab === "events") renderMemberEvents();
+  } catch (error) {
+    if (request !== reservationRequest) return;
+    if (saving) status.textContent = error.message;
+    else reservationLoadFailed = true;
+  } finally {
+    if (request === reservationRequest) {
+      reservationPending = false;
+      renderProfileActivity();
+    }
+  }
 }
 
 function renderMemberUpcomingEvents() {
@@ -2547,6 +2554,8 @@ function fillSocietyProfileDrawer(profile) {
   fields.state.value = profile?.state || "GA";
   fields.zip.value = profile?.zip || "30677";
   fields.preferredSport.value = profile?.preferredSport || "both";
+  fillSavedSkill(fields.pickleballLevel, profile?.pickleballLevel);
+  fillSavedSkill(fields.handicap, profile?.handicap);
   fields.searchRadius.value = normalizeMemberRadius(profile?.searchRadius);
   const selectedInterests = new Set(profile?.interests || defaultMemberInterests(profile?.preferredSport || "both"));
   els.societyProfileDrawer.querySelectorAll('input[name="interests"]').forEach((input) => {
@@ -2556,6 +2565,16 @@ function fillSocietyProfileDrawer(profile) {
   fields.allowMessages.checked = profile?.allowMessages !== false;
   fields.discoverable.checked = profile?.discoverable === true;
   fields.dateInterested.checked = profile?.dateInterested === true;
+}
+
+function fillSavedSkill(select, value) {
+  select.querySelector("[data-legacy-skill]")?.remove();
+  if (value && ![...select.options].some((option) => option.value === value)) {
+    const option = new Option(value, value);
+    option.dataset.legacySkill = "";
+    select.add(option);
+  }
+  select.value = value || "";
 }
 
 function updateSocietyAvatar(profile = currentSocietyProfile()) {
@@ -2632,6 +2651,8 @@ async function saveSocietyProfileFromDrawer() {
     preferredSport: ["pickleball", "golf", "both"].includes(data.preferredSport) ? data.preferredSport : "both",
     interests: interests.length ? interests : defaultMemberInterests(data.preferredSport || "both"),
     searchRadius: normalizeMemberRadius(data.searchRadius),
+    pickleballLevel: data.pickleballLevel || "",
+    handicap: data.handicap || "",
     bio: data.bio || "",
     photoDataUrl,
     allowMessages: data.allowMessages === "on",
@@ -2702,6 +2723,11 @@ function logoutSociety(saveBackup = true) {
   memberSafetyBlocks = [];
   memberInbox = [];
   memberConnections = [];
+  memberReservations = [];
+  reservationRequest++;
+  reservationPending = false;
+  reservationLoadFailed = false;
+  els.societyProfilePreview?.close();
   connectionRequest++;
   connectionActionPending = false;
   inboxRequest++;
@@ -2800,8 +2826,8 @@ function societyDirectoryCards() {
       zip: profile.zip || "",
       milesAway: Number.isFinite(Number(profile.milesAway)) ? Number(profile.milesAway) : null,
       sport: profile.preferredSport || profile.sport || "pickleball",
-      skill: profile.skill || profile.pickleballLevel || (profile.handicap ? `Golf handicap ${profile.handicap}` : "Open play"),
-      vibe: profile.bio || (profile.socialPlay ? "Open to social play and friendly matchups." : "Looking for local games and club friends."),
+      pickleballLevel: profile.pickleballLevel || "",
+      handicap: profile.handicap || "",
       photoDataUrl: profile.photoDataUrl || "",
       socialPlay: Boolean(profile.socialPlay),
       allowMessages: profile.allowMessages !== false,
@@ -2854,7 +2880,7 @@ function renderSocietyFriends() {
   const query = (els.societyFriendSearch?.value || "").trim().toLowerCase();
   const filter = state.societyFriendFilter || "all";
   const cards = societyDirectoryCards().filter((card) => isStandaloneLaunch || !state.societyBlockedMembers.includes(card.id)).filter((card) => {
-    const haystack = `${card.name} ${card.city} ${card.sport} ${card.skill} ${card.vibe}`.toLowerCase();
+    const haystack = [card.name, card.city, card.sport, card.pickleballLevel, card.handicap, card.bio, ...card.interests].join(" ").toLowerCase();
     const matchesQuery = !query || haystack.includes(query);
     const matchesFilter = filter === "all"
       || (filter === "social" ? card.socialPlay : String(card.sport).toLowerCase().includes(filter) || card.sport === "both");
@@ -2866,12 +2892,6 @@ function renderSocietyFriends() {
   els.societyFriendResults.innerHTML = cards.length
     ? cards.map((card) => renderSocietyFriendCard(card)).join("")
     : `<article class="society-list-card"><strong>No discoverable members yet</strong><p>Members appear here only after they turn on discoverability in their profile.</p></article>`;
-  if (els.societyProfilePreview && state.selectedSocietyProfileId && cards.some((card) => card.id === state.selectedSocietyProfileId)) {
-    showSocietyProfilePreview(state.selectedSocietyProfileId);
-  } else if (els.societyProfilePreview) {
-    state.selectedSocietyProfileId = "";
-    els.societyProfilePreview.innerHTML = `<article class="society-list-card"><strong>Tap a member</strong><p>Click a profile photo or name to preview details and connection options.</p></article>`;
-  }
   updateSinglesToggle();
 }
 
@@ -2898,28 +2918,25 @@ function playPartnerAction(card) {
 }
 
 function showSocietyProfilePreview(id) {
-  const card = societyDirectoryCards().find((item) => item.id === id);
+  const partner = memberConnections.find((item) => item.email === id && item.status === "approved");
+  const card = partner ? { ...partner.profile, name: partner.name } : societyDirectoryCards().find((item) => item.id === id);
   if (!card || !els.societyProfilePreview) return;
-  state.selectedSocietyProfileId = id;
-  saveState();
-  const photo = card.photoDataUrl
-    ? `style="background-image:url('${escapeHtml(card.photoDataUrl)}')"`
-    : "";
-  els.societyProfilePreview.innerHTML = `
-    <article class="society-profile-preview-card">
-      <button class="society-friend-photo large" data-profile-view="${escapeHtml(card.id)}" ${photo} type="button">${card.photoDataUrl ? "" : escapeHtml(initials(card.name))}</button>
-      <div>
-        <span>${escapeHtml(card.city)}${Number.isFinite(card.milesAway) ? ` · ${card.milesAway.toFixed(1)} miles away` : ""} | ${escapeHtml(card.sport)}</span>
-        <strong>${escapeHtml(card.name)}</strong>
-        <p>${escapeHtml(card.skill)}</p>
-        <p>${escapeHtml(card.bio || card.vibe || "Open to club play.")}</p>
-      </div>
-      <div class="society-friend-actions">
-        ${playPartnerAction(card)}
-        <button ${card.allowMessages === false ? "disabled" : `data-friend-message="${escapeHtml(card.id)}"`} type="button">${card.allowMessages === false ? "No messages" : "Message"}</button>
-      </div>
-    </article>
-  `;
+  document.querySelector("#societyProfilePreviewName").textContent = card.name;
+  document.querySelector("#societyProfilePreviewDetails").innerHTML = memberProfileDetails(card);
+  if (!els.societyProfilePreview.open) els.societyProfilePreview.showModal();
+}
+
+function memberProfileDetails(profile) {
+  const bio = String(profile.bio || "").trim();
+  const firstSentence = profileSentences?.segment(bio).containing(0)?.segment.trim() ?? (bio.match(/^.*?(?:[.!?](?=\s|$)|$)/)?.[0] || "");
+  const headline = firstSentence.length > 220 ? `${firstSentence.slice(0, 219).trimEnd()}…` : firstSentence;
+  const fields = [
+    ["Interests", profile.interests?.filter(Boolean).join(", ")],
+    ["Pickleball skill", profile.pickleballLevel],
+    ["Golf handicap", profile.handicap],
+  ].filter(([, value]) => value);
+  return `${headline ? `<p class="member-profile-headline">${escapeHtml(headline)}</p>` : ""}
+    ${fields.length ? `<dl class="member-profile-details">${fields.map(([label, value]) => `<div><dt>${label}</dt><dd>${escapeHtml(value)}</dd></div>`).join("")}</dl>` : ""}`;
 }
 
 function saveCasualMatch(event) {
@@ -3236,7 +3253,10 @@ function renderProfileActivity() {
     ...state.casualMatches.map((post) => ({ ...post, typeLabel: "Match" })),
     ...state.quickGames.map((post) => ({ ...post, typeLabel: "Quick Game" })),
   ];
-  const myRsvps = allPosts.filter((post) => (post.rsvps || []).some((rsvp) => String(rsvp.email || rsvp).toLowerCase() === email));
+  const myRsvps = [
+    ...memberReservations.map((reservation) => ({ ...reservation, typeLabel: "Event" })),
+    ...allPosts.filter((post) => (post.rsvps || []).some((rsvp) => String(rsvp.email || rsvp).toLowerCase() === email)),
+  ];
   const myPosts = isStandaloneLaunch ? Object.entries(memberPostComposers()).flatMap(([collection, { label }]) =>
     state[collection].filter((post) => ownedMemberPost(collection, post.id) && String(post.ownerEmail || "").toLowerCase() === email)
       .map((post) => ({ ...post, collection, typeLabel: label })))
@@ -3244,7 +3264,7 @@ function renderProfileActivity() {
     : allPosts.filter((post) => String(post.ownerEmail || "").toLowerCase() === email);
   els.myRsvpList.innerHTML = myRsvps.length
     ? myRsvps.map((post) => renderActivityItem(post, `${post.typeLabel} RSVP`)).join("")
-    : `<p class="empty-mini">No RSVPs yet.</p>`;
+    : `<p class="empty-mini">${reservationLoadFailed ? "Could not load your event reservations. Reopen Home to retry." : "No RSVPs yet."}</p>`;
   els.myPostList.innerHTML = myPosts.length
     ? myPosts.map((post) => {
       const responders = (post.rsvps || []).map((rsvp) => publicNameFromString(rsvp.name || rsvp)).filter(Boolean);
@@ -3774,9 +3794,8 @@ function renderSocietyFriendCard(card) {
     <article class="society-friend-card">
       <button class="society-friend-photo" data-profile-view="${escapeHtml(card.id)}" ${photo} type="button" aria-label="View ${escapeHtml(card.name)}">${card.photoDataUrl ? "" : escapeHtml(initials(card.name))}</button>
       <div>
-        <span>${escapeHtml(card.city)}${Number.isFinite(card.milesAway) ? ` · ${card.milesAway.toFixed(1)} miles away` : ""} | ${escapeHtml(card.sport)}</span>
         <button class="profile-name-link" data-profile-view="${escapeHtml(card.id)}" type="button">${escapeHtml(card.name)}</button>
-        <p>${escapeHtml(card.skill)} - ${escapeHtml(card.vibe)}</p>
+        ${memberProfileDetails(card)}
       </div>
       <div class="society-friend-actions">
         ${playPartnerAction(card)}
@@ -4283,7 +4302,7 @@ function renderGolfMessages() {
     const partners = memberConnections.filter((item) => item.status === "approved").sort((a, b) => a.name.localeCompare(b.name));
     document.querySelector("#memberPlayPartners").innerHTML = partners.length ? partners.map((item) => `
       <article class="society-list-card">
-        <strong>★ ${escapeHtml(item.name)}</strong>
+        <button class="profile-name-link" data-profile-view="${escapeHtml(item.email)}" type="button">${escapeHtml(item.name)}</button>
         <div class="member-safety-actions">
           <button data-friend-message="${escapeHtml(item.email)}" type="button" ${item.allowMessages === false ? "disabled" : ""}>Message</button>
           <button data-friend-remove="${escapeHtml(item.email)}" type="button">Remove</button>
@@ -4813,7 +4832,7 @@ async function changeMemberBlock(email, blocking) {
         els.golfMessageForm.reset();
         memberThread = null;
       }
-      if (els.societyProfilePreview) els.societyProfilePreview.innerHTML = "";
+      els.societyProfilePreview?.close();
       saveState();
     }
     applyMemberConnections(result);

@@ -1,5 +1,6 @@
 import { queueMemberAlert } from "../../lib/member-alerts.mjs";
-import { authorizeMember, ensureSafetyTables, memberDisplayName, memberEmail, savedMemberProfile } from "../../lib/member-safety.mjs";
+import { hasObjectionableContent } from "../../lib/member-content.mjs";
+import { array, authorizeMember, ensureSafetyTables, memberDisplayName, memberEmail, savedMemberProfile, shortText } from "../../lib/member-safety.mjs";
 
 export async function onRequestPost(context) {
   const { request, env } = context;
@@ -56,7 +57,8 @@ export async function onRequestPost(context) {
       return reply({ error: "Unknown connection action." }, 400);
     }
     const rows = await db.batch([
-      db.prepare(`SELECT c.requester_email,c.target_email,c.status,c.updated_at,c.seen_at,m.first_name,m.last_name,m.email,m.app_state_json
+      db.prepare(`SELECT c.requester_email,c.target_email,c.status,c.updated_at,c.seen_at,m.first_name,m.last_name,m.email,m.app_state_json,
+        EXISTS (SELECT 1 FROM member_hidden_content WHERE target_id=m.id AND kind='profile') AS profile_hidden
         FROM member_connections c JOIN club_members m ON m.email=CASE WHEN c.requester_email=? THEN c.target_email ELSE c.requester_email END
         WHERE (c.requester_email=? OR c.target_email=?) AND m.id NOT IN (SELECT target_id FROM member_hidden_content WHERE kind='member')
         AND ? NOT IN (SELECT target_id FROM member_hidden_content WHERE kind='member') AND NOT EXISTS (SELECT 1 FROM member_blocks b
@@ -73,6 +75,7 @@ export async function onRequestPost(context) {
         updatedAt: row.updated_at,
         unread: row.target_email === member.email && row.status === "pending" && row.seen_at == null,
         allowMessages: savedMemberProfile(row).allowMessages !== false,
+        profile: connectionProfile(row),
       })),
       blocked: rows[1].results.map((row) => ({ email: row.email, name: memberDisplayName(row) })),
     });
@@ -80,6 +83,19 @@ export async function onRequestPost(context) {
     console.error("Member connections failed", error?.name);
     return reply({ error: "Member connections are temporarily unavailable." }, 503);
   }
+}
+
+function connectionProfile(row) {
+  if (row.status !== "approved" || row.profile_hidden) return null;
+  const profile = savedMemberProfile(row);
+  if (profile.discoverable !== true || hasObjectionableContent(profile)) return null;
+  return {
+    interests: array(profile.interests).filter((value) => typeof value === "string").slice(0, 12)
+      .map((interest) => shortText(interest, 48)).filter((interest) => interest && !hasObjectionableContent(interest, "name")),
+    pickleballLevel: shortText(profile.pickleballLevel, 56),
+    handicap: shortText(profile.handicap, 56),
+    bio: shortText(profile.bio, 400),
+  };
 }
 
 function reply(body, status = 200) {
