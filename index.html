@@ -4,12 +4,12 @@
     <meta charset="utf-8">
     <meta name="viewport" content="width=device-width, initial-scale=1">
     <meta name="theme-color" content="#0b2231">
-    <meta name="app-version" content="2026-12-10-member-connections-reservations-1">
+    <meta name="app-version" content="2026-12-10-event-rsvp-management-1">
     <title>Club Society</title>
-    <link rel="icon" type="image/png" sizes="32x32" href="/favicon-32.png?v=2026-12-10-member-connections-reservations-1">
-    <link rel="apple-touch-icon" href="/apple-touch-icon.png?v=2026-12-10-member-connections-reservations-1">
-    <link rel="apple-touch-icon" sizes="180x180" href="/apple-touch-icon.png?v=2026-12-10-member-connections-reservations-1">
-    <link rel="manifest" href="/manifest.webmanifest?v=2026-12-10-member-connections-reservations-1">
+    <link rel="icon" type="image/png" sizes="32x32" href="/favicon-32.png?v=2026-12-10-event-rsvp-management-1">
+    <link rel="apple-touch-icon" href="/apple-touch-icon.png?v=2026-12-10-event-rsvp-management-1">
+    <link rel="apple-touch-icon" sizes="180x180" href="/apple-touch-icon.png?v=2026-12-10-event-rsvp-management-1">
+    <link rel="manifest" href="/manifest.webmanifest?v=2026-12-10-event-rsvp-management-1">
     <script>
       const localMemberPreviewHost = ["localhost", "127.0.0.1"].includes(window.location.hostname.toLowerCase()) && new URLSearchParams(window.location.search).has("member-preview");
       if (["clubsociety.app", "www.clubsociety.app", "club-society.pages.dev"].includes(window.location.hostname.toLowerCase()) || localMemberPreviewHost) {
@@ -24,9 +24,9 @@
       .member-host main > .view { display: none !important; }
       .member-host main > #societyApp { display: block !important; }
     </style>
-    <link rel="stylesheet" href="styles.css?v=2026-12-10-member-connections-reservations-1">
+    <link rel="stylesheet" href="styles.css?v=2026-12-10-event-rsvp-management-1">
     <link rel="stylesheet" href="/policies.css">
-    <link rel="stylesheet" href="/member-safety.css?v=2026-12-10-member-connections-reservations-1">
+    <link rel="stylesheet" href="/member-safety.css?v=2026-12-10-event-rsvp-management-1">
   </head>
   <body>
     <aside class="sidebar">
@@ -447,6 +447,7 @@
                 <section class="society-profile-activity-grid member-activity-summary">
                   <article class="society-activity-card">
                     <div class="society-section-head compact"><div><h3>My Reservations</h3></div></div>
+                    <p id="myReservationStatus" class="member-reservation-status" role="status"></p>
                     <div id="myRsvpList" class="society-mini-list"></div>
                   </article>
                   <article class="society-activity-card">
@@ -1170,6 +1171,13 @@
             <dialog class="member-safety-dialog" id="societyProfilePreview" aria-labelledby="societyProfilePreviewName">
               <h3 id="societyProfilePreviewName"></h3>
               <div id="societyProfilePreviewDetails"></div>
+              <form method="dialog"><button type="submit" autofocus>Close</button></form>
+            </dialog>
+            <dialog class="member-safety-dialog" id="memberEventAttendees" aria-labelledby="memberAttendeesTitle" aria-describedby="memberAttendeesEvent">
+              <h3 id="memberAttendeesTitle">Event RSVPs</h3>
+              <p id="memberAttendeesEvent"></p>
+              <p role="status"></p>
+              <ul hidden></ul>
               <form method="dialog"><button type="submit" autofocus>Close</button></form>
             </dialog>
             <dialog class="member-safety-dialog" id="memberPostEditor" aria-labelledby="memberPostEditorTitle">
@@ -2048,7 +2056,7 @@
       </section>
     </div>
 
-    <script src="app.js?v=2026-12-10-member-connections-reservations-1"></script>
+    <script src="app.js?v=2026-12-10-event-rsvp-management-1"></script>
   </body>
 </html>
 

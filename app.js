@@ -103,6 +103,7 @@ let memberReservations = [];
 let reservationRequest = 0;
 let reservationPending = false;
 let reservationLoadFailed = false;
+let attendeeRequest = 0;
 let connectionRequest = 0;
 let connectionActionPending = false;
 let memberMessageSection = "messages";
@@ -1608,6 +1609,17 @@ async function saveResetPassword() {
 }
 
 function handleSocietyAppClick(event) {
+  const cancelRsvpButton = event.target.closest("[data-cancel-event-rsvp]");
+  if (cancelRsvpButton) {
+    const { cancelEventRsvp, eventOwner } = cancelRsvpButton.dataset;
+    syncMemberReservations("cancel", cancelEventRsvp, eventOwner);
+    return;
+  }
+  const attendeesButton = event.target.closest("[data-event-attendees]");
+  if (attendeesButton) {
+    openEventAttendees(attendeesButton.dataset.eventAttendees);
+    return;
+  }
   if (event.target.closest("[data-member-push]")) {
     toggleMemberPush();
     return;
@@ -2507,16 +2519,17 @@ function renderMemberEvents() {
 async function syncMemberReservations(action = "list", eventId, ownerEmail) {
   if (!hasSocietyAccess() || reservationPending || (action === "list" && !canUseMemberCloudSync())) return;
   const request = ++reservationRequest;
-  const saving = action === "reserve";
+  const canceling = action === "cancel";
+  const saving = action !== "list";
   reservationPending = saving;
-  const status = document.querySelector("#memberReservationStatus");
-  if (saving) status.textContent = "Saving your RSVP…";
+  const status = document.querySelector(canceling ? "#myReservationStatus" : "#memberReservationStatus");
+  if (saving) status.textContent = canceling ? "Canceling your RSVP…" : "Saving your RSVP…";
   try {
     const result = await memberSafetyRequest("member-reservations", { action, eventId, ownerEmail });
     if (request !== reservationRequest) return;
     memberReservations = result.reservations;
     reservationLoadFailed = false;
-    if (saving) status.textContent = "RSVP saved. Find it under My Reservations on Home.";
+    if (saving) status.textContent = canceling ? "RSVP canceled." : "RSVP saved. Find it under My Reservations on Home.";
     if (state.activeSocietyTab === "events") renderMemberEvents();
   } catch (error) {
     if (request !== reservationRequest) return;
@@ -2527,6 +2540,29 @@ async function syncMemberReservations(action = "list", eventId, ownerEmail) {
       reservationPending = false;
       renderProfileActivity();
     }
+  }
+}
+
+async function openEventAttendees(id) {
+  const event = ownedMemberPost("memberEvents", id);
+  if (!event) return;
+  const request = ++attendeeRequest;
+  const dialog = document.querySelector("#memberEventAttendees");
+  const status = dialog.querySelector("[role=status]");
+  const list = dialog.querySelector("ul");
+  dialog.querySelector("#memberAttendeesEvent").textContent = event.title || event.name || "Member event";
+  list.replaceChildren();
+  list.hidden = true;
+  status.textContent = "Loading RSVPs…";
+  if (!dialog.open) dialog.showModal();
+  try {
+    const { attendees } = await memberSafetyRequest("member-reservations", { action: "attendees", eventId: id });
+    if (request !== attendeeRequest || !dialog.open) return;
+    status.textContent = attendees.length ? `${attendees.length} RSVP${attendees.length === 1 ? "" : "s"}` : "No RSVPs yet.";
+    list.innerHTML = attendees.map((name) => `<li>${escapeHtml(name)}</li>`).join("");
+    list.hidden = !attendees.length;
+  } catch (error) {
+    if (request === attendeeRequest && dialog.open) status.textContent = error.message;
   }
 }
 
@@ -2727,6 +2763,12 @@ function logoutSociety(saveBackup = true) {
   reservationRequest++;
   reservationPending = false;
   reservationLoadFailed = false;
+  attendeeRequest++;
+  const attendeesDialog = document.querySelector("#memberEventAttendees");
+  attendeesDialog?.close();
+  attendeesDialog?.querySelector("ul").replaceChildren();
+  const reservationStatus = document.querySelector("#myReservationStatus");
+  if (reservationStatus) reservationStatus.textContent = "";
   els.societyProfilePreview?.close();
   connectionRequest++;
   connectionActionPending = false;
@@ -3135,7 +3177,8 @@ function memberPostActions(collection, post) {
   if (!ownerPost || String(post.ownerEmail || "").toLowerCase() !== String(ownerPost.ownerEmail).toLowerCase()) return "";
   const key = escapeHtml(collection);
   const id = escapeHtml(post.id);
-  return `<button data-collection="${key}" data-edit-member-post="${id}" type="button">Edit</button>
+  return `${collection === "memberEvents" ? `<button data-event-attendees="${id}" type="button">View RSVPs</button>` : ""}
+    <button data-collection="${key}" data-edit-member-post="${id}" type="button">Edit</button>
     <button class="member-danger" data-collection="${key}" data-delete-member-post="${id}" type="button">Delete</button>`;
 }
 
@@ -3254,7 +3297,7 @@ function renderProfileActivity() {
     ...state.quickGames.map((post) => ({ ...post, typeLabel: "Quick Game" })),
   ];
   const myRsvps = [
-    ...memberReservations.map((reservation) => ({ ...reservation, typeLabel: "Event" })),
+    ...memberReservations.map((reservation) => ({ ...reservation, typeLabel: "Event", canCancel: true })),
     ...allPosts.filter((post) => (post.rsvps || []).some((rsvp) => String(rsvp.email || rsvp).toLowerCase() === email)),
   ];
   const myPosts = isStandaloneLaunch ? Object.entries(memberPostComposers()).flatMap(([collection, { label }]) =>
@@ -3274,13 +3317,15 @@ function renderProfileActivity() {
 }
 
 function renderActivityItem(post, label, detail = "") {
+  const actions = post.collection ? memberPostActions(post.collection, post)
+    : post.canCancel ? `<button class="member-danger" data-cancel-event-rsvp="${escapeHtml(post.id)}" data-event-owner="${escapeHtml(post.ownerEmail)}" type="button">Cancel RSVP</button>` : "";
   return `
     <article class="society-activity-item">
       <span>${escapeHtml(label)}</span>
       <strong>${escapeHtml(post.title || post.course || post.name || "Untitled")}</strong>
       <p>${escapeHtml([post.day || post.date, formatDisplayTime(post.time), post.location || post.zip].filter(Boolean).join(" · "))}</p>
       ${detail ? `<p>${escapeHtml(detail)}</p>` : ""}
-      ${post.collection ? `<div class="member-safety-actions">${memberPostActions(post.collection, post)}</div>` : ""}
+      ${actions ? `<div class="member-safety-actions">${actions}</div>` : ""}
     </article>
   `;
 }

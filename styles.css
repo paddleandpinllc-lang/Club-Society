@@ -4491,6 +4491,22 @@ textarea {
   display: none;
 }
 
+#myReservationStatus {
+  margin: 0;
+  color: var(--muted);
+  font-size: .88rem;
+}
+
+#memberAttendeesEvent {
+  font-weight: 750;
+}
+
+#memberEventAttendees ul {
+  margin: 8px 0 16px;
+  padding-inline-start: 22px;
+  overflow-wrap: anywhere;
+}
+
 .member-upcoming-section {
   margin-top: 22px;
   padding: 18px;
